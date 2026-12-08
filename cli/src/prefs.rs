@@ -13,9 +13,7 @@ pub fn default_path() -> Result<PathBuf> {
     if let Some(value) = env::var_os(PREFS_ENV).filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(value));
     }
-    Ok(repo::config_dir()?
-        .join("mixtap3")
-        .join("preferences.conf"))
+    Ok(repo::config_dir()?.join("mixtap3").join("preferences.conf"))
 }
 
 pub fn load(path: &Path) -> Result<BTreeSet<String>> {

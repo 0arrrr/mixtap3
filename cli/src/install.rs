@@ -809,8 +809,7 @@ fn configure_gtk(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
     let theme_dir = env::var_os("MIXTAP3_GTK_THEME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| ctx.home.join(".themes/Material-Gnome"));
-    let theme_url =
-        env::var("MIXTAP3_GTK_THEME_URL").unwrap_or_else(|_| GTK_THEME_URL.to_string());
+    let theme_url = env::var("MIXTAP3_GTK_THEME_URL").unwrap_or_else(|_| GTK_THEME_URL.to_string());
 
     ctx.info("Installing Material-Gnome theme...");
     if gtk_theme_valid(&theme_dir) {
@@ -1618,9 +1617,7 @@ impl Ctx {
 
         let target = Path::new(path);
         let temporary = match target.file_name() {
-            Some(name) => {
-                target.with_file_name(format!(".{}.mixtap3-new", name.to_string_lossy()))
-            }
+            Some(name) => target.with_file_name(format!(".{}.mixtap3-new", name.to_string_lossy())),
             None => {
                 self.warn(&format!("could not write {path}: invalid path"));
                 return false;

@@ -645,11 +645,7 @@ fn summarize(items: &[String]) -> String {
 }
 
 fn print_report(report: &Report) {
-    println!(
-        "{} {}",
-        ui::bold("Mixtap3 doctor"),
-        report.mixtap3_version
-    );
+    println!("{} {}", ui::bold("Mixtap3 doctor"), report.mixtap3_version);
     if let Some(repo) = &report.repo {
         println!("{} {}", ui::dim("repo:"), repo);
     }
