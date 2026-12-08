@@ -30,9 +30,15 @@ setfacl -m u:sddm:r "$HOME/.face"
 
 ## 3. Add your wallpapers
 
-Wallpapers are stored in `~/Pictures/Wallpapers/`. Add your favorite images
-there and use the wallpaper selector (`Ctrl + Alt + W`) to switch between them
-instantly.
+Wallpapers are stored in `~/Pictures/Wallpapers/`. The installer preloads that
+folder with the [shell-wallpapers](https://github.com/ilyamiro/shell-wallpapers)
+collection (about 180 MB, checked against its published SHA256SUMS). Add your
+own images there and use the wallpaper selector (`Ctrl + Alt + W`) to switch
+between them instantly.
+
+The preload only runs when the folder has no images yet, never overwrites a
+file, and never stops the installation if the download fails. To skip it, set
+`MIXTAP3_NO_WALLPAPERS=1` before installing.
 
 ## 4. Monitor configuration
 

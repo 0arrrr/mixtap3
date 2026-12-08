@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Preloaded wallpapers**: the installer fills `~/Pictures/Wallpapers` with the [shell-wallpapers](https://github.com/ilyamiro/shell-wallpapers) collection. The download is verified with SHA256SUMS, skipped when the folder already has images, never overwrites files and never fails the install. Opt out with `MIXTAP3_NO_WALLPAPERS=1`.
+
 ## [2.4.0] - 2026-11-29
 
 ### Added

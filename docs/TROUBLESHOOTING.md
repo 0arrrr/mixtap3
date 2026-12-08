@@ -81,6 +81,11 @@ setfacl -m u:sddm:r "$HOME/.face"
 Place your own wallpapers in `~/Pictures/Wallpapers/`. Create the directory if
 it does not exist and add your images there.
 
+The installer preloads this folder from the shell-wallpapers collection. If you
+see no images, the download probably failed (no network, or a checksum
+mismatch) or you installed with `MIXTAP3_NO_WALLPAPERS=1`. Run the installer
+again with network access: it only downloads when the folder has no images.
+
 ## GTK apps do not follow the theme change
 
 Nautilus is automatically restarted when switching between light and dark mode.

@@ -176,6 +176,13 @@ CLI before running `mixtap3 install`. These variables override its defaults:
 | `MIXTAP3_REPO_URL` | Git remote. Default: the GitHub repository. |
 | `MIXTAP3_REF` | Branch or tag to install. Default: `trunk`. |
 
+These variables apply to `mixtap3 install` and `install.sh` themselves:
+
+| Variable | Effect |
+| --- | --- |
+| `MIXTAP3_NO_WALLPAPERS` | Set to `1` to skip preloading `~/Pictures/Wallpapers`. |
+| `MIXTAP3_WALLPAPERS_URL` | Base URL holding `wallpapers.tar.gz` and `SHA256SUMS`. Default: the latest `ilyamiro/shell-wallpapers` release. |
+
 ```bash
 # Pin a release and install the CLI in a custom directory
 MIXTAP3_REF=v2.3.0 MIXTAP3_BIN_DIR="$HOME/bin" bash bootstrap.sh

@@ -463,6 +463,50 @@ log "Copying enabled components to ~/.config and ~/ ..."
 copy_enabled_paths
 ok "Enabled component files copied."
 
+# ── 4b. preload wallpapers ────────────────────────────────────────────────────
+ui_section "Wallpapers"
+install_wallpapers() {
+  local dir="$HOME/Pictures/Wallpapers"
+  local base="${MIXTAP3_WALLPAPERS_URL:-https://github.com/ilyamiro/shell-wallpapers/releases/latest/download}"
+
+  if [[ -n "${MIXTAP3_NO_WALLPAPERS:-}" && "${MIXTAP3_NO_WALLPAPERS}" != "0" ]]; then
+    log "Skipping bundled wallpapers (MIXTAP3_NO_WALLPAPERS)."
+    return 0
+  fi
+  if [ -d "$dir" ] && find "$dir" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' \) -print -quit | grep -q .; then
+    log "Wallpapers folder already has images, leaving it untouched."
+    return 0
+  fi
+
+  log "Downloading the wallpaper collection (about 180 MB)..."
+  if ((DRY_RUN)); then
+    echo "[dry-run] would download $base/wallpapers.tar.gz into $dir"
+    return 0
+  fi
+
+  local work name
+  mkdir -p "$dir" || return 1
+  work="$(mktemp -d "$HOME/Pictures/.mixtap3-wallpapers.XXXXXX")" || return 1
+  for name in SHA256SUMS wallpapers.tar.gz; do
+    curl -fL --progress-bar --retry 3 --connect-timeout 15 -o "$work/$name" "$base/$name" || { rm -rf "$work"; return 1; }
+  done
+  if ! (cd "$work" && sha256sum --check --ignore-missing --status SHA256SUMS); then
+    warn "Wallpaper checksum mismatch; discarding the download."
+    rm -rf "$work"
+    return 1
+  fi
+  mkdir -p "$work/extract"
+  tar -xzf "$work/wallpapers.tar.gz" -C "$work/extract" --no-same-owner || { rm -rf "$work"; return 1; }
+  find "$work/extract" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' \) \
+    -exec mv -n -t "$dir" {} +
+  rm -rf "$work"
+}
+if install_wallpapers; then
+  ok "Wallpapers ready in ~/Pictures/Wallpapers."
+else
+  warn "Could not install the wallpapers; add your own to ~/Pictures/Wallpapers."
+fi
+
 # ── 5. apply GTK theme via gsettings ──────────────────────────────────────────
 ui_section "Theme and desktop"
 if component_enabled gtk; then
@@ -637,7 +681,7 @@ ui_ok "Backup saved at: $BACKUP_DIR"
 components_summary
 ui_next_steps \
   "Reboot to apply every change." \
-  "Add wallpapers and review docs/SETUP.md." \
+  "Review docs/SETUP.md and add more wallpapers if you like." \
   "Pull new changes and run ./update.sh when needed."
 echo ""
 if ((NO_INPUT)); then

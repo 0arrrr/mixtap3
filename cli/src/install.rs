@@ -115,6 +115,9 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     backup_dotfiles(&ctx, &manifest, &disabled)?;
     copy_dotfiles(&ctx, &manifest, &disabled)?;
 
+    ctx.section("Wallpapers");
+    install_wallpapers(&ctx);
+
     ctx.section("Theme and desktop");
     configure_gtk(&ctx, &manifest, &disabled);
     configure_sddm(&ctx, &manifest, &disabled)?;
@@ -153,7 +156,7 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     print_summary(&manifest, &disabled);
     ui::next_steps(&[
         "Reboot to apply every change.",
-        "Add wallpapers and review docs/SETUP.md.",
+        "Review docs/SETUP.md and add more wallpapers if you like.",
         "Pull new changes and run ./update.sh when needed.",
     ]);
     println!();
@@ -798,6 +801,155 @@ pub(crate) fn copy_enabled_paths(
         }
     }
     Ok(())
+}
+
+const WALLPAPERS_BASE_URL: &str =
+    "https://github.com/ilyamiro/shell-wallpapers/releases/latest/download";
+const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
+
+fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+fn collect_images(dir: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_images(&path, found);
+        } else if is_image(&path) {
+            found.push(path);
+        }
+    }
+}
+
+/// Preload `~/Pictures/Wallpapers` with the shell-wallpapers collection.
+///
+/// The collection is downloaded from its latest GitHub release and checked
+/// against the published SHA256SUMS. A directory that already holds images is
+/// never touched, existing files are never overwritten, and any failure only
+/// warns: wallpapers are optional.
+fn install_wallpapers(ctx: &Ctx) {
+    if env::var("MIXTAP3_NO_WALLPAPERS").is_ok_and(|value| !value.is_empty() && value != "0") {
+        ctx.info("Skipping bundled wallpapers (MIXTAP3_NO_WALLPAPERS).");
+        return;
+    }
+
+    let wallpaper_dir = ctx.home.join("Pictures/Wallpapers");
+    let mut existing = Vec::new();
+    collect_images(&wallpaper_dir, &mut existing);
+    if !existing.is_empty() {
+        ctx.info("Wallpapers folder already has images, leaving it untouched.");
+        return;
+    }
+
+    let base_url = env::var("MIXTAP3_WALLPAPERS_URL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| WALLPAPERS_BASE_URL.to_string());
+
+    ctx.info("Downloading the wallpaper collection (about 180 MB)...");
+    if ctx.dry_run {
+        println!(
+            "[dry-run] would download {base_url}/wallpapers.tar.gz into {}",
+            wallpaper_dir.display()
+        );
+        return;
+    }
+
+    if install_wallpapers_from(ctx, &wallpaper_dir, &base_url) {
+        ctx.ok("Wallpapers installed in ~/Pictures/Wallpapers.");
+    } else {
+        ctx.warn("Could not install the wallpapers; add your own to ~/Pictures/Wallpapers.");
+    }
+}
+
+fn install_wallpapers_from(ctx: &Ctx, wallpaper_dir: &Path, base_url: &str) -> bool {
+    if fs::create_dir_all(wallpaper_dir).is_err() {
+        return false;
+    }
+    // The scratch space sits next to the wallpapers folder, not inside it, so an
+    // interrupted run never leaves images behind that look like user files.
+    let Some(parent) = wallpaper_dir.parent() else {
+        return false;
+    };
+    let Ok(temp) = temp_dir_in(parent, ".mixtap3-wallpapers") else {
+        return false;
+    };
+    let work = temp.path();
+
+    for name in ["SHA256SUMS", "wallpapers.tar.gz"] {
+        let target = work.join(name).to_string_lossy().to_string();
+        let url = format!("{base_url}/{name}");
+        if !ctx.run(
+            "curl",
+            &strs([
+                "-fL",
+                "--progress-bar",
+                "--retry",
+                "3",
+                "--connect-timeout",
+                "15",
+                "-o",
+                target.as_str(),
+                url.as_str(),
+            ]),
+        ) {
+            return false;
+        }
+    }
+
+    if !ctx.run_in(
+        "sha256sum",
+        &strs(["--check", "--ignore-missing", "--status", "SHA256SUMS"]),
+        work,
+    ) {
+        ctx.warn("Wallpaper checksum mismatch; discarding the download.");
+        return false;
+    }
+
+    let extract = work.join("extract");
+    if fs::create_dir_all(&extract).is_err() {
+        return false;
+    }
+    let archive = work.join("wallpapers.tar.gz").to_string_lossy().to_string();
+    let extract_string = extract.to_string_lossy().to_string();
+    if !ctx.run(
+        "tar",
+        &strs([
+            "-xzf",
+            archive.as_str(),
+            "-C",
+            extract_string.as_str(),
+            "--no-same-owner",
+        ]),
+    ) {
+        return false;
+    }
+
+    let mut images = Vec::new();
+    collect_images(&extract, &mut images);
+    if images.is_empty() {
+        return false;
+    }
+    for image in images {
+        let Some(name) = image.file_name() else {
+            continue;
+        };
+        let destination = wallpaper_dir.join(name);
+        if !destination.exists() {
+            let _ = fs::rename(&image, &destination);
+        }
+    }
+    true
 }
 
 fn configure_gtk(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
@@ -1742,6 +1894,73 @@ impl Ctx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wallpaper_release(good_checksum: bool) -> tempfile::TempDir {
+        let release = tempfile::tempdir().expect("tempdir");
+        let source = release.path().join("src");
+        fs::create_dir_all(&source).expect("source");
+        fs::write(source.join("a.jpg"), "a").expect("a");
+        fs::write(source.join("b.PNG"), "b").expect("b");
+        fs::write(source.join("notes.txt"), "not an image").expect("notes");
+        let archive = release.path().join("wallpapers.tar.gz");
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg(".")
+            .status()
+            .expect("tar");
+        assert!(status.success());
+        let sum = Command::new("sha256sum")
+            .arg(&archive)
+            .output()
+            .expect("sha256sum");
+        let line = String::from_utf8(sum.stdout).expect("utf8");
+        let mut digest = line.split_whitespace().next().expect("digest").to_string();
+        if !good_checksum {
+            let first = if digest.starts_with('0') { "1" } else { "0" };
+            digest.replace_range(0..1, first);
+        }
+        fs::write(
+            release.path().join("SHA256SUMS"),
+            format!("{digest}  wallpapers.tar.gz\n"),
+        )
+        .expect("sums");
+        release
+    }
+
+    #[test]
+    fn installs_wallpapers_without_overwriting_or_keeping_non_images() {
+        let release = wallpaper_release(true);
+        let home = tempfile::tempdir().expect("home");
+        let ctx = Ctx::new(release.path(), home.path(), false);
+        let dir = home.path().join("Pictures/Wallpapers");
+        fs::create_dir_all(&dir).expect("dir");
+        fs::write(dir.join("a.jpg"), "mine").expect("mine");
+        let url = format!("file://{}", release.path().display());
+        assert!(install_wallpapers_from(&ctx, &dir, &url));
+        assert_eq!(fs::read_to_string(dir.join("a.jpg")).expect("a"), "mine");
+        assert!(dir.join("b.PNG").exists());
+        assert!(!dir.join("notes.txt").exists());
+        let leftovers = fs::read_dir(home.path().join("Pictures"))
+            .expect("pictures")
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn rejects_wallpapers_with_a_bad_checksum() {
+        let release = wallpaper_release(false);
+        let home = tempfile::tempdir().expect("home");
+        let ctx = Ctx::new(release.path(), home.path(), false);
+        let dir = home.path().join("Pictures/Wallpapers");
+        let url = format!("file://{}", release.path().display());
+        assert!(!install_wallpapers_from(&ctx, &dir, &url));
+        assert!(!dir.join("b.PNG").exists());
+    }
 
     #[test]
     fn filters_disabled_packages_and_comments() {
