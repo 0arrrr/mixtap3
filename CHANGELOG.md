@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Cassette installer screen**: on a terminal of at least 24x48, `mixtap3 install` pins an animated Mixtap3 cassette to the top while the installer log scrolls below. The tape moves from the left reel to the right reel as each step finishes. It is skipped for dry runs, piped output, `TERM=dumb` and `MIXTAP3_PLAIN=1`.
+- **Logo installer screen**: on a truecolor or 256-colour terminal of at least 80x21, `mixtap3 install` pins the Mixtap3 logo (the same artwork as `assets/logo.svg`) to the top while the installer log scrolls below. The logo starts grey and is coloured from left to right as the install percentage grows. It is skipped for dry runs, piped output, `TERM=dumb`, `NO_COLOR` and `MIXTAP3_PLAIN=1`. After changing `assets/logo.svg`, run `python3 cli/assets/gen_logo.py` to refresh the installer copy.
 
 - **Preloaded wallpapers**: the installer fills `~/Pictures/Wallpapers` with the [shell-wallpapers](https://github.com/ilyamiro/shell-wallpapers) collection. The download is verified with SHA256SUMS, skipped when the folder already has images, never overwrites files and never fails the install. Opt out with `MIXTAP3_NO_WALLPAPERS=1`.
 
