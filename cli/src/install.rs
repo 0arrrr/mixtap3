@@ -36,6 +36,16 @@ const BATTERY_HELPER_PATH: &str = "/usr/local/bin/mixtap3-battery-limit";
 /// and removed when an older release left it in a state sudo cannot parse.
 const BATTERY_RULE_PATH: &str = "/etc/sudoers.d/quickshell-battery";
 
+/// Sections that move the cassette tape, in the order `run` prints them.
+const INSTALL_STEPS: [&str; 6] = [
+    "Packages",
+    "System integration",
+    "Dotfiles",
+    "Wallpapers",
+    "Theme and desktop",
+    "Services",
+];
+
 pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     // SAFETY: geteuid has no preconditions and cannot fail.
     if unsafe { libc::geteuid() } == 0 {
@@ -103,6 +113,14 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
 
     preflight(&ctx)?;
 
+    // The cassette stays on screen while the steps run; it needs a real
+    // terminal, so a dry run and piped output keep the plain log.
+    let cassette = if ctx.dry_run {
+        None
+    } else {
+        crate::cassette::Cassette::start(&INSTALL_STEPS)
+    };
+
     ctx.section("Packages");
     let helper = resolve_aur_helper(&ctx, &args)?;
     install_packages(&ctx, &manifest, &disabled, &args, &helper);
@@ -149,6 +167,10 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
         print_summary(&manifest, &disabled);
         drop(dry_prefs);
         return Ok(0);
+    }
+
+    if let Some(cassette) = cassette {
+        cassette.finish();
     }
 
     ui::finish("Installation complete");
@@ -1674,6 +1696,7 @@ impl Ctx {
     }
 
     pub(crate) fn section(&self, title: &str) {
+        crate::cassette::step(title);
         ui::section(title);
     }
 

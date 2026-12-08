@@ -180,6 +180,7 @@ These variables apply to `mixtap3 install` and `install.sh` themselves:
 
 | Variable | Effect |
 | --- | --- |
+| `MIXTAP3_PLAIN` | Set to any value to turn off the animated cassette during `mixtap3 install` and keep the plain log. |
 | `MIXTAP3_NO_WALLPAPERS` | Set to `1` to skip preloading `~/Pictures/Wallpapers`. |
 | `MIXTAP3_WALLPAPERS_URL` | Base URL holding `wallpapers.tar.gz` and `SHA256SUMS`. Default: the latest `ilyamiro/shell-wallpapers` release. |
 

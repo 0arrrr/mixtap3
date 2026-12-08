@@ -1,4 +1,5 @@
 mod aur;
+mod cassette;
 mod cli;
 mod components;
 mod doctor;
