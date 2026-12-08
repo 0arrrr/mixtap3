@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mixtap3 — a Hyprland desktop for Arch Linux</title>
+<meta name="description" content="Mixtap3 is a modular, aesthetic Hyprland desktop environment for Arch Linux, powered by Quickshell and dynamic system-wide theming.">
+<meta property="og:title" content="Mixtap3">
+<meta property="og:description" content="A modular, aesthetic Hyprland desktop for Arch Linux. Install it with one command.">
+<meta property="og:image" content="https://oarpy.github.io/mixtap3/assets/lockscreen.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141220'/%3E%3Ccircle cx='10' cy='16' r='4' fill='none' stroke='%239b86e8' stroke-width='2.5'/%3E%3Ccircle cx='22' cy='16' r='4' fill='none' stroke='%239b86e8' stroke-width='2.5'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0e0d17;
+    --bg-2: #151326;
+    --panel: #1a1830;
+    --line: #2b2848;
+    --text: #e7e4f7;
+    --dim: #9a96b8;
+    --accent: #9b86e8;
+    --accent-2: #7f65cc;
+    --ok: #7ee0a8;
+    --mono: ui-monospace, "JetBrains Mono", "Fira Code", "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.65 var(--sans); -webkit-font-smoothing: antialiased;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(60rem 30rem at 85% -10%, rgba(127,101,204,.25), transparent 60%),
+      radial-gradient(40rem 25rem at -10% 20%, rgba(155,134,232,.10), transparent 60%);
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font: 700 18px var(--mono); color: var(--text); letter-spacing: -.02em; }
+  .brand:hover { text-decoration: none; }
+  .brand svg { width: 30px; height: 30px; }
+  nav .links { display: flex; gap: 22px; font-size: 14px; }
+  nav .links a { color: var(--dim); }
+  nav .links a:hover { color: var(--text); text-decoration: none; }
+
+  .hero { padding: 56px 0 40px; text-align: center; }
+  .tag { display: inline-block; font: 12px var(--mono); color: var(--accent); border: 1px solid var(--line);
+    padding: 4px 12px; border-radius: 99px; background: var(--bg-2); margin-bottom: 22px; }
+  h1 { font: 800 clamp(40px, 8vw, 78px)/1.02 var(--mono); letter-spacing: -.05em; margin: 0 0 18px; }
+  h1 span { color: var(--accent); }
+  .lead { max-width: 640px; margin: 0 auto 30px; color: var(--dim); font-size: 18px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 10px;
+    font-weight: 600; font-size: 15px; border: 1px solid var(--line); color: var(--text); background: var(--panel); }
+  .btn:hover { text-decoration: none; border-color: var(--accent-2); }
+  .btn.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+  .btn.primary:hover { background: var(--accent); border-color: var(--accent); }
+  .shot { margin: 56px auto 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+    box-shadow: 0 30px 80px -20px rgba(127,101,204,.45); background: var(--panel); }
+  .shot img { display: block; width: 100%; height: auto; }
+
+  section { padding: 72px 0 8px; }
+  h2 { font: 700 30px var(--mono); letter-spacing: -.03em; margin: 0 0 8px; }
+  h2::before { content: "# "; color: var(--accent-2); }
+  .sub { color: var(--dim); margin: 0 0 28px; max-width: 680px; }
+
+  .term { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin: 14px 0; }
+  .term-bar { display: flex; align-items: center; gap: 8px; padding: 9px 14px; background: var(--bg-2);
+    border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--dim); }
+  .dots { display: flex; gap: 6px; margin-right: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: block; }
+  .term-bar .spacer { flex: 1; }
+  .copy { font: 600 12px var(--mono); color: var(--text); background: var(--accent-2); border: 0; border-radius: 6px;
+    padding: 5px 12px; cursor: pointer; }
+  .copy:hover { background: var(--accent); }
+  .copy.done { background: var(--ok); color: #0b1a12; }
+  pre { margin: 0; padding: 16px 18px; overflow-x: auto; font: 13.5px/1.6 var(--mono); color: #d9d5f2; }
+  pre .p { color: var(--accent); user-select: none; }
+  .script pre { max-height: 440px; overflow: auto; white-space: pre; font-size: 12.5px; line-height: 1.55; }
+
+  .tabs { display: flex; gap: 4px; }
+  .tab { font: 12px var(--mono); color: var(--dim); background: transparent; border: 1px solid transparent;
+    padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+  .tab[aria-selected="true"] { color: var(--text); background: var(--panel); border-color: var(--line); }
+
+  .note { border-left: 3px solid var(--accent-2); background: var(--bg-2); padding: 12px 16px; border-radius: 0 8px 8px 0;
+    color: var(--dim); font-size: 14.5px; margin: 16px 0; }
+  .note b { color: var(--text); }
+  code.i { font: 13px var(--mono); background: var(--bg-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; color: var(--text); }
+
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; counter-reset: s; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; counter-increment: s; }
+  .step::before { content: "0" counter(s); font: 700 13px var(--mono); color: var(--accent); }
+  .step h3 { margin: 6px 0 4px; font-size: 16px; }
+  .step p { margin: 0; color: var(--dim); font-size: 14.5px; }
+
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .feat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .feat h3 { margin: 0 0 4px; font-size: 16px; color: var(--text); }
+  .feat p { margin: 0; color: var(--dim); font-size: 14.5px; }
+
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  figure { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
+  figure img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; background: var(--bg-2); }
+  figcaption { padding: 10px 14px; font: 13px var(--mono); color: var(--dim); }
+
+  .docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .docs a { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; color: var(--text); }
+  .docs a:hover { border-color: var(--accent-2); text-decoration: none; }
+  .docs small { display: block; color: var(--dim); font-size: 13px; margin-top: 2px; }
+
+  footer { margin-top: 80px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px;
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  @media (max-width: 560px) { nav .links { display: none; } .gallery { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <nav>
+    <a class="brand" href="#">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#151326" stroke="#2b2848"/><circle cx="10.5" cy="15" r="4" fill="none" stroke="#9b86e8" stroke-width="2.2"/><circle cx="21.5" cy="15" r="4" fill="none" stroke="#9b86e8" stroke-width="2.2"/><path d="M8 23h16" stroke="#7f65cc" stroke-width="2.2" stroke-linecap="round"/></svg>
+      mixtap3
+    </a>
+    <div class="links">
+      <a href="#install">Install</a>
+      <a href="#features">Features</a>
+      <a href="#gallery">Gallery</a>
+      <a href="#docs">Docs</a>
+      <a href="https://github.com/oarpy/mixtap3">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <span class="tag">Arch Linux · Hyprland · Quickshell</span>
+    <h1>Your desktop,<br><span>on repeat.</span></h1>
+    <p class="lead">A modular, aesthetic Hyprland desktop environment powered by Quickshell, with system-wide theming that follows your wallpaper in real time.</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Install in one command</a>
+      <a class="btn" href="https://github.com/oarpy/mixtap3">View on GitHub</a>
+    </div>
+    <div class="shot"><img src="assets/preview.webp" alt="Mixtap3 desktop preview"></div>
+  </header>
+
+  <section id="install">
+    <h2>Install</h2>
+    <p class="sub">On a fresh Arch Linux machine, run these as your normal user (never as root).</p>
+
+    <div class="steps">
+      <div class="step"><h3>Prerequisites</h3><p>Git, a C toolchain and Rust to build the <code class="i">mixtap3</code> CLI.</p></div>
+      <div class="step"><h3>Run the installer</h3><p>It clones the repo to <code class="i">~/.mixtap3</code> and builds the CLI.</p></div>
+      <div class="step"><h3>Pick components</h3><p>Choose what to deploy, or exclude what you don't want.</p></div>
+    </div>
+
+    <h3 style="margin:28px 0 0; font-size:15px">1 · Prerequisites</h3>
+    <div class="term">
+      <div class="term-bar"><span class="dots"><i></i><i></i><i></i></span>bash<span class="spacer"></span><button class="copy" data-copy="cmd-pre">Copy</button></div>
+      <pre id="cmd-pre"><span class="p">$ </span>sudo pacman -S --needed git base-devel rust</pre>
+    </div>
+
+    <h3 style="margin:22px 0 0; font-size:15px">2 · Install Mixtap3</h3>
+    <div class="term">
+      <div class="term-bar"><span class="dots"><i></i><i></i><i></i></span>bash<span class="spacer"></span><button class="copy" data-copy="cmd-one">Copy</button></div>
+      <pre id="cmd-one"><span class="p">$ </span>bash -c "$(curl -fsSL https://oarpy.github.io/mixtap3/bootstrap.sh)"</pre>
+    </div>
+    <div class="note"><b>Use <code class="i">bash -c "$(curl …)"</code>, not <code class="i">curl … | bash</code>.</b> The component selector reads from your terminal.</div>
+
+    <h3 style="margin:22px 0 0; font-size:15px">Skip components</h3>
+    <div class="term">
+      <div class="term-bar"><span class="dots"><i></i><i></i><i></i></span>bash<span class="spacer"></span><button class="copy" data-copy="cmd-ex">Copy</button></div>
+      <pre id="cmd-ex"><span class="p">$ </span>bash -c "$(curl -fsSL https://oarpy.github.io/mixtap3/bootstrap.sh)" -- --exclude kitty,nvim</pre>
+    </div>
+
+    <h3 style="margin:34px 0 6px; font-size:15px">Or copy the script and read it first</h3>
+    <p class="sub" style="margin-bottom:10px">Paste <code class="i">bootstrap.sh</code> into a file on the new machine and run it with <code class="i">bash bootstrap.sh</code>. It is the self-contained entry point: it fetches everything else.</p>
+
+    <div class="term script">
+      <div class="term-bar">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <div class="tabs" role="tablist">
+          <button class="tab" role="tab" aria-selected="true" data-file="bootstrap.sh">bootstrap.sh</button>
+          <button class="tab" role="tab" aria-selected="false" data-file="install.sh">install.sh</button>
+        </div>
+        <span class="spacer"></span>
+        <a href="bootstrap.sh" id="raw" style="font:12px var(--mono);margin-right:6px">raw</a>
+        <button class="copy" id="copy-script">Copy script</button>
+      </div>
+      <pre id="script-body">Loading…</pre>
+    </div>
+    <div class="note" id="script-note"><b>bootstrap.sh</b> is standalone: copy it to a clean machine and run <code class="i">bash bootstrap.sh</code>.</div>
+  </section>
+
+  <section id="features">
+    <h2>Features</h2>
+    <p class="sub">Everything follows the active wallpaper, from the bar to your terminal.</p>
+    <div class="features">
+      <div class="feat"><h3>Two shell styles</h3><p><b>Convex</b> organic curved frames, or <b>Island</b> a floating pill bar with expandable widgets.</p></div>
+      <div class="feat"><h3>Adaptive theming</h3><p>Bar, terminals, Neovim, GTK, Qt, SDDM and more follow your wallpaper in real time.</p></div>
+      <div class="feat"><h3>OSD and hardware controls</h3><p>Volume, mic, brightness, keyboard locks, touchpad and power alerts.</p></div>
+      <div class="feat"><h3>Settings center</h3><p>Crop and preview wallpapers; tune mouse, touchpad, fonts and bar without editing files.</p></div>
+      <div class="feat"><h3>Launcher and clipboard</h3><p>App search with a calculator, web prefixes, quick commands and clipboard history.</p></div>
+      <div class="feat"><h3>Music, notifications, calendar</h3><p>Media controls with a live visualizer and grouped notifications.</p></div>
+      <div class="feat"><h3>Gaming mode</h3><p>Strips animations, blur and borders; enables VRR and low latency.</p></div>
+      <div class="feat"><h3>Package manager and lock screen</h3><p>A graphical Arch/AUR store and a wallpaper-matched lock screen with PAM.</p></div>
+      <div class="feat"><h3>Developer-ready terminal</h3><p>Zsh, Starship, LazyGit, kitty layouts and a theme-synced Neovim.</p></div>
+    </div>
+  </section>
+
+  <section id="gallery">
+    <h2>Gallery</h2>
+    <p class="sub">A look at the shell styles and bundled apps.</p>
+    <div class="gallery">
+      <figure><img loading="lazy" src="assets/convex.webp" alt="Convex style"><figcaption>Convex style</figcaption></figure>
+      <figure><img loading="lazy" src="assets/island.webp" alt="Island style"><figcaption>Island style</figcaption></figure>
+      <figure><img loading="lazy" src="assets/gaming.webp" alt="Gaming mode"><figcaption>Gaming mode</figcaption></figure>
+      <figure><img loading="lazy" src="assets/osd.webp" alt="On-screen display"><figcaption>On-screen display</figcaption></figure>
+      <figure><img loading="lazy" src="assets/settings.png" alt="Settings"><figcaption>Settings center</figcaption></figure>
+      <figure><img loading="lazy" src="assets/package-manager.png" alt="Package manager"><figcaption>Package manager</figcaption></figure>
+      <figure><img loading="lazy" src="assets/pomodoro.png" alt="Pomodoro"><figcaption>Pomodoro</figcaption></figure>
+      <figure><img loading="lazy" src="assets/keybinds.png" alt="Keybinds cheat sheet"><figcaption>Keybinds cheat sheet</figcaption></figure>
+      <figure><img loading="lazy" src="assets/lockscreen.png" alt="Lock screen"><figcaption>Lock screen</figcaption></figure>
+      <figure><img loading="lazy" src="assets/sddm.png" alt="SDDM login"><figcaption>SDDM login</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="docs">
+    <h2>Docs</h2>
+    <p class="sub">Everything else lives in the repository.</p>
+    <div class="docs">
+      <a href="https://github.com/oarpy/mixtap3/blob/trunk/docs/INSTALL.md">Install<small>All install methods</small></a>
+      <a href="https://github.com/oarpy/mixtap3/blob/trunk/docs/SETUP.md">Setup<small>After installing</small></a>
+      <a href="https://github.com/oarpy/mixtap3/blob/trunk/docs/COMPONENTS.md">Components<small>What can be installed</small></a>
+      <a href="https://github.com/oarpy/mixtap3/blob/trunk/docs/ADVANCED.md">Advanced<small>Env vars and flags</small></a>
+      <a href="https://github.com/oarpy/mixtap3/blob/trunk/docs/TROUBLESHOOTING.md">Troubleshooting<small>When something breaks</small></a>
+      <a href="https://github.com/oarpy/mixtap3/blob/trunk/docs/AUR.md">AUR<small>Packaging</small></a>
+    </div>
+  </section>
+
+  <footer>
+    <span>Mixtap3 · GPL-3.0</span>
+    <span><a href="https://github.com/oarpy/mixtap3">github.com/oarpy/mixtap3</a></span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  function copyText(text, btn, label) {
+    function done() {
+      var old = label || btn.textContent;
+      btn.textContent = "Copied!"; btn.classList.add("done");
+      setTimeout(function () { btn.textContent = old; btn.classList.remove("done"); }, 1600);
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+    function fallback() {
+      var t = document.createElement("textarea");
+      t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+      document.body.appendChild(t); t.select();
+      try { document.execCommand("copy"); done(); } catch (e) {}
+      document.body.removeChild(t);
+    }
+  }
+
+  document.querySelectorAll("[data-copy]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var el = document.getElementById(b.getAttribute("data-copy"));
+      copyText(el.textContent.replace(/^\$ /, ""), b);
+    });
+  });
+
+  var body = document.getElementById("script-body");
+  var raw = document.getElementById("raw");
+  var note = document.getElementById("script-note");
+  var cache = {}, current = "bootstrap.sh";
+  var notes = {
+    "bootstrap.sh": "<b>bootstrap.sh</b> is standalone: copy it to a clean machine and run <code class=\"i\">bash bootstrap.sh</code>.",
+    "install.sh": "<b>install.sh</b> is the installer the bootstrap runs. It needs the rest of the repository (<code class=\"i\">lib/</code>, <code class=\"i\">config/</code>), so pasting it alone will not work. Use <b>bootstrap.sh</b> on a new machine."
+  };
+
+  function load(name) {
+    current = name; raw.setAttribute("href", name); note.innerHTML = notes[name];
+    document.querySelectorAll(".tab").forEach(function (t) {
+      t.setAttribute("aria-selected", t.getAttribute("data-file") === name ? "true" : "false");
+    });
+    if (cache[name]) { body.textContent = cache[name]; return; }
+    body.textContent = "Loading…";
+    fetch(name).then(function (r) { if (!r.ok) throw 0; return r.text(); })
+      .then(function (t) { cache[name] = t; if (current === name) body.textContent = t; })
+      .catch(function () { body.textContent = "Could not load " + name + ". Open the raw file instead."; });
+  }
+  document.querySelectorAll(".tab").forEach(function (t) {
+    t.addEventListener("click", function () { load(t.getAttribute("data-file")); });
+  });
+  document.getElementById("copy-script").addEventListener("click", function () {
+    if (cache[current]) copyText(cache[current], this, "Copy script");
+  });
+  load("bootstrap.sh");
+})();
+</script>
+</body>
+</html>
