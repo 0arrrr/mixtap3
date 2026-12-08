@@ -42,7 +42,7 @@
   nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
   .brand { display: flex; align-items: center; gap: 10px; font: 700 18px var(--mono); color: var(--text); letter-spacing: -.02em; }
   .brand:hover { text-decoration: none; }
-  .brand svg { width: 30px; height: 30px; }
+  .brand img { width: 30px; height: 30px; }
   nav .links { display: flex; gap: 22px; font-size: 14px; }
   nav .links a { color: var(--dim); }
   nav .links a:hover { color: var(--text); text-decoration: none; }
@@ -50,6 +50,7 @@
   .hero { padding: 56px 0 40px; text-align: center; }
   .tag { display: inline-block; font: 12px var(--mono); color: var(--accent); border: 1px solid var(--line);
     padding: 4px 12px; border-radius: 99px; background: var(--bg-2); margin-bottom: 22px; }
+  .logo { max-width: 78%; height: auto; margin-bottom: 18px; }
   h1 { font: 800 clamp(40px, 8vw, 78px)/1.02 var(--mono); letter-spacing: -.05em; margin: 0 0 18px; }
   h1 span { color: var(--accent); }
   .lead { max-width: 640px; margin: 0 auto 30px; color: var(--dim); font-size: 18px; }
@@ -123,7 +124,7 @@
 
   <nav>
     <a class="brand" href="#">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#151326" stroke="#2b2848"/><circle cx="10.5" cy="15" r="4" fill="none" stroke="#9b86e8" stroke-width="2.2"/><circle cx="21.5" cy="15" r="4" fill="none" stroke="#9b86e8" stroke-width="2.2"/><path d="M8 23h16" stroke="#7f65cc" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <img src="assets/logo-mark.svg" alt="" width="30" height="30">
       mixtap3
     </a>
     <div class="links">
@@ -136,6 +137,7 @@
   </nav>
 
   <header class="hero">
+    <img class="logo" src="assets/logo.svg" alt="Mixtap3" width="320" height="82"><br>
     <span class="tag">Arch Linux · Hyprland · Quickshell</span>
     <h1>Your desktop,<br><span>on repeat.</span></h1>
     <p class="lead">A modular, aesthetic Hyprland desktop environment powered by Quickshell, with system-wide theming that follows your wallpaper in real time.</p>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 112" width="440" height="112" role="img" aria-label="Mixtap3">
+  <g transform="translate(4 6) scale(1.5)">
+    <rect x="3" y="9" width="58" height="46" rx="10" fill="#151326" stroke="#2b2848" stroke-width="2"/>
+    <circle cx="21" cy="27" r="8" fill="none" stroke="#9b86e8" stroke-width="3.2"/>
+    <circle cx="43" cy="27" r="8" fill="none" stroke="#9b86e8" stroke-width="3.2"/>
+    <circle cx="21" cy="27" r="2" fill="#9b86e8"/>
+    <circle cx="43" cy="27" r="2" fill="#9b86e8"/>
+    <path d="M15 45h34" stroke="#7f65cc" stroke-width="3.2" stroke-linecap="round"/>
+  </g>
+  <text x="116" y="76" font-family="ui-monospace, 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="62" font-weight="800" letter-spacing="-3" fill="#7f65cc">mixtap<tspan fill="#9b86e8">3</tspan></text>
+</svg>

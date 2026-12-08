@@ -44,6 +44,10 @@ fn lock_state() -> std::sync::MutexGuard<'static, Option<State>> {
 
 /// Pure frame renderer, kept apart from the terminal so it can be tested.
 ///
+/// The drawing follows the Mixtap3 logo: a rounded cassette body, two ring
+/// reels with a spoke, and a tape line underneath. The tape line doubles as the
+/// progress bar and the reels hold less or more tape as the install advances.
+///
 /// Returns exactly [`HEIGHT`] lines. Each one is padded to the same width.
 pub(crate) fn render(
     progress: f32,
@@ -55,81 +59,57 @@ pub(crate) fn render(
 ) -> Vec<String> {
     let progress = progress.clamp(0.0, 1.0);
     let accent = |text: &str| paint(color, "38;5;141", text);
+    let strong = |text: &str| paint(color, "1;38;5;183", text);
     let dim = |text: &str| paint(color, "2", text);
-    let bold = |text: &str| paint(color, "1;38;5;183", text);
 
     let inner = WIDTH - 2;
-    let rule = "─".repeat(inner);
+    let row = |content: String| format!("{}{content}{}", accent("│"), accent("│"));
+
     let spoke = SPOKES[tick % SPOKES.len()];
     // Spokes of the right reel turn the other way, as on a real deck.
     let spoke_right = SPOKES[(SPOKES.len() - tick % SPOKES.len()) % SPOKES.len()];
-
     let radius = |fraction: f32| 1 + (fraction.clamp(0.0, 1.0) * 2.0).round() as usize;
     let left = reel(radius(1.0 - progress), spoke);
     let right = reel(radius(progress), spoke_right);
 
-    let bar_width = 14;
-    let filled = (progress * bar_width as f32).round() as usize;
+    let margin = " ".repeat(7);
+    let gap = 14;
+    let ring_row = |left: &str, middle: String, right: &str| {
+        row(format!(
+            "{margin}{}{middle}{}{margin}",
+            accent(left),
+            accent(right)
+        ))
+    };
+
+    let line_width = 34;
+    let filled = ((progress * line_width as f32).round() as usize).min(line_width);
     let tape = format!(
         "{}{}",
-        "█".repeat(filled.min(bar_width)),
-        "░".repeat(bar_width - filled.min(bar_width))
+        accent(&"━".repeat(filled)),
+        dim(&"╌".repeat(line_width - filled))
     );
 
     let mut lines = Vec::with_capacity(HEIGHT);
-    lines.push(accent(&format!("╭{rule}╮")));
-    lines.push(format!(
+    lines.push(accent(&format!("╭{}╮", "─".repeat(inner))));
+    lines.push(row(" ".repeat(inner)));
+    lines.push(ring_row("╭─────╮", " ".repeat(gap), "╭─────╮"));
+    lines.push(ring_row(
+        &format!("│{}│", left),
+        dim(&"─".repeat(gap)),
+        &format!("│{}│", right),
+    ));
+    lines.push(ring_row("╰─────╯", " ".repeat(gap), "╰─────╯"));
+    lines.push(row(" ".repeat(inner)));
+    lines.push(row(format!("    {tape}    ")));
+    let wordmark = "M I X T A P 3";
+    lines.push(row(format!(
         "{}{}{}",
-        accent("│"),
-        accent(&format!(" ╭{}╮ ", "─".repeat(inner - 4))),
-        accent("│")
-    ));
-    let title = format!("  M I X T A P 3{}", " ".repeat(inner - 4 - 15 - 16));
-    lines.push(format!(
-        "{}{}{}{}{}",
-        accent("│"),
-        accent(" │"),
-        bold(&title) + &dim("side A · 90 min "),
-        accent("│ "),
-        accent("│")
-    ));
-    lines.push(format!(
-        "{}{}{}",
-        accent("│"),
-        accent(&format!(" ╰{}╯ ", "─".repeat(inner - 4))),
-        accent("│")
-    ));
-    let window_inner = inner - 8;
-    lines.push(format!(
-        "{}{}{}",
-        accent("│"),
-        accent(&format!("    ╭{}╮    ", "─".repeat(window_inner - 2))),
-        accent("│")
-    ));
-    lines.push(format!(
-        "{}{}{}{}{}",
-        accent("│"),
-        accent("    │"),
-        format!(" {left} {tape} {right} ")
-            .replace('█', &accent("█"))
-            .replace('░', &dim("░")),
-        accent("│    "),
-        accent("│")
-    ));
-    lines.push(format!(
-        "{}{}{}",
-        accent("│"),
-        accent(&format!("    ╰{}╯    ", "─".repeat(window_inner - 2))),
-        accent("│")
-    ));
-    let trapezoid = format!("/{}\\", "_".repeat(inner - 14));
-    lines.push(format!(
-        "{}{}{}",
-        accent("│"),
-        dim(&format!("      {trapezoid}      ")),
-        accent("│")
-    ));
-    lines.push(accent(&format!("╰{rule}╯")));
+        " ".repeat((inner - wordmark.len()) / 2),
+        strong(wordmark),
+        " ".repeat(inner - wordmark.len() - (inner - wordmark.len()) / 2)
+    )));
+    lines.push(accent(&format!("╰{}╯", "─".repeat(inner))));
 
     let percent = (progress * 100.0).round() as usize;
     let status = if total == 0 {
@@ -152,13 +132,11 @@ pub(crate) fn render(
     lines
 }
 
+/// Contents of one reel ring: five columns holding tape around the spoke.
 fn reel(radius: usize, spoke: char) -> String {
-    let radius = radius.clamp(1, 3);
-    let tape = "▒".repeat(radius - 1);
-    let body = format!("({tape}{spoke}{tape})");
-    let width = 2 * radius + 1;
-    let pad = (7 - width) / 2;
-    format!("{}{}{}", " ".repeat(pad), body, " ".repeat(7 - width - pad))
+    let tape = "▒".repeat(radius.clamp(1, 3) - 1);
+    let side = " ".repeat(3 - radius.clamp(1, 3));
+    format!("{side}{tape}{spoke}{tape}{side}")
 }
 
 fn paint(color: bool, code: &str, text: &str) -> String {
@@ -410,12 +388,13 @@ mod tests {
     fn tape_moves_from_left_reel_to_right_reel() {
         let start = render(0.0, 0, 0, 6, "Start", false);
         let end = render(1.0, 0, 6, 6, "Done", false);
-        assert!(start[5].contains("(▒▒|▒▒)"));
-        assert!(end[5].contains("(▒▒|▒▒)"));
-        assert!(start[5].find("(▒▒|▒▒)") < start[5].find("(|)").or(Some(usize::MAX)));
-        assert!(end[5].find("(|)") < end[5].find("(▒▒|▒▒)"));
-        assert!(start[5].contains("░░░░░░░░░░░░░░"));
-        assert!(end[5].contains("██████████████"));
+        let full = "│▒▒|▒▒│";
+        let empty = "│  |  │";
+        assert!(start[3].find(full) < start[3].find(empty));
+        assert!(end[3].find(empty) < end[3].find(full));
+        assert_eq!(start[6].matches('━').count(), 0);
+        assert_eq!(end[6].matches('━').count(), 34);
+        assert!(end[7].contains("M I X T A P 3"));
     }
 
     #[test]

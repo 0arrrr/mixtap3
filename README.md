@@ -1,6 +1,6 @@
 <div align="center">
 
-# Mixtap3
+<img src="./assets/logo.svg" alt="Mixtap3" width="420" />
 
 **A modular, aesthetic Hyprland desktop environment for Arch Linux, powered by Quickshell and dynamic system-wide theming.**
 
