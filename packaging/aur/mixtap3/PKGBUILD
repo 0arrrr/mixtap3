@@ -1,0 +1,44 @@
+# Maintainer: oarpy <oarpy@users.noreply.github.com>
+pkgname=mixtap3
+pkgver=2.3.0
+pkgrel=1
+pkgdesc='Modular Hyprland desktop environment powered by Quickshell'
+arch=('x86_64' 'aarch64')
+url='https://github.com/oarpy/mixtap3'
+license=('GPL-3.0-only')
+depends=('git' 'sudo')
+makedepends=('rust')
+options=('!debug')
+optdepends=(
+  'quickshell: shell runtime'
+  'hyprland: Wayland compositor'
+)
+install="$pkgname.install"
+source=("$pkgname-$pkgver-src.tar.gz::$url/releases/download/v$pkgver/mixtap3-$pkgver-src.tar.gz")
+sha256sums=('84a33315e8993694b3a214ae8dec344bc031251644122a92c88461c4542bb7b3')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  cargo build --release --locked
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  cargo test --release --locked
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  install -Dm755 target/release/mixtap3 "$pkgdir/usr/bin/mixtap3"
+
+  install -d "$pkgdir/usr/share/mixtap3"
+  cp -a \
+    config home etc lib docs \
+    packages.txt packages-aur.txt \
+    README.md CHANGELOG.md CONTRIBUTING.md LICENSE \
+    bootstrap.sh install.sh update.sh \
+    "$pkgdir/usr/share/mixtap3/"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

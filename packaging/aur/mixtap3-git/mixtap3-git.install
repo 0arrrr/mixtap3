@@ -1,0 +1,17 @@
+post_install() {
+  cat <<'EOF'
+==> Mixtap3 (git) is installed.
+
+Run `mixtap3 install` as your normal user to deploy the desktop configuration.
+
+Update with `sudo pacman -Syu` (or rebuild this package) and then
+`mixtap3 update`. Do not pass --pull: the source is managed by pacman.
+
+If you previously installed with bootstrap.sh, remove ~/.config/mixtap3/repo
+so the packaged copy in /usr/share/mixtap3 is used.
+EOF
+}
+
+post_upgrade() {
+  post_install
+}
