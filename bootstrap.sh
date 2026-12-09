@@ -34,11 +34,16 @@ REPO_DIR="${MIXTAP3_DIR:-$HOME/.mixtap3}"
 BIN_DIR="${MIXTAP3_BIN_DIR:-$HOME/.local/bin}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mixtap3"
 
-# The CachyOS install script offered before Mixtap3. A gist page URL works too:
-# it is turned into the raw URL of the gist's first file.
-DEFAULT_OS_SCRIPT_URL=""
+# The CachyOS install script offered before Mixtap3: the minimal TUI installer
+# (cachyos-tui-install.sh), pinned to a revision of its gist and checked against
+# its SHA-256. MIXTAP3_OS_SCRIPT_URL picks another script; a gist page URL works
+# too and is turned into the raw URL of the gist's first file.
+DEFAULT_OS_SCRIPT_URL="https://gist.githubusercontent.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae/raw/16fea04ccc5ef10951483b696de42aae877d2b04/cachyos-tui-install.sh"
+DEFAULT_OS_SCRIPT_SHA256="87b571fdba171498fc0e033aa417d1229d1ac5390c9940c459fe792a8dae3824"
 OS_SCRIPT_URL="${MIXTAP3_OS_SCRIPT_URL:-$DEFAULT_OS_SCRIPT_URL}"
 TARGET_ROOT="${MIXTAP3_TARGET_ROOT:-/mnt}"
+# Root partition of the new system, when the OS install script reports it.
+OS_ROOT_DEVICE=""
 
 info() { printf '[bootstrap] %s\n' "$*"; }
 warn() { printf '[bootstrap] warning: %s\n' "$*" >&2; }
@@ -134,8 +139,51 @@ raw_script_url() {
   esac
 }
 
+# Can the OS install script be chained to this bootstrap? The CachyOS TUI
+# installer can be sourced without running (its main is guarded), which lets
+# its own reboot be skipped and its root partition be read back.
+os_script_chains() {
+  # shellcheck disable=SC2016 # the line is matched literally
+  grep -qF 'if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi' "$1" &&
+    grep -q '^root_dev()' "$1" && grep -q '^ui_yesno()' "$1" && grep -q '^ui_msg()' "$1"
+}
+
+# Runs the CachyOS TUI installer with two changes: when it finishes it writes
+# its root partition to a file instead of offering to reboot, so Mixtap3 can
+# be installed before the reboot. Everything else is the script as it is.
+write_os_runner() {
+  cat >"$1" <<'RUNNER'
+script=$1
+root_file=$2
+shift 2
+# shellcheck source=/dev/null
+source "$script"
+reboot() { :; }
+eval "$(declare -f ui_yesno | sed '1s/^ui_yesno/os_ui_yesno/')"
+ui_yesno() {
+  if [[ $1 == "Instalación completa" ]]; then
+    root_dev >"$root_file"
+    ui_msg "$1" "CachyOS quedó instalado.\n\nAhora sigue Mixtap3: se puede instalar en el sistema nuevo sin reiniciar."
+    return 1
+  fi
+  os_ui_yesno "$@"
+}
+main "$@"
+RUNNER
+}
+
+# Run a script as root, reading the terminal even when the bootstrap itself
+# comes from a pipe.
+run_as_root_on_tty() {
+  if have_tty; then
+    as_root bash "$@" </dev/tty
+  else
+    as_root bash "$@"
+  fi
+}
+
 run_os_install() {
-  local url script dir
+  local url script dir sum runner root_file
   command -v curl >/dev/null 2>&1 || die "curl is needed to download the OS install script"
   url="$OS_SCRIPT_URL"
   if [ -z "$url" ]; then
@@ -149,15 +197,26 @@ run_os_install() {
   info "Downloading the OS install script from $url..."
   curl -fsSL --retry 3 -o "$script" "$url" || die "could not download $url"
   bash -n "$script" || die "the downloaded OS install script is not a valid bash script"
-  info "Script SHA-256: $(sha256sum "$script" | cut -d' ' -f1)"
+  sum="$(sha256sum "$script" | cut -d' ' -f1)"
+  info "Script SHA-256: $sum"
+  if [ "$url" = "$DEFAULT_OS_SCRIPT_URL" ] && [ "$sum" != "$DEFAULT_OS_SCRIPT_SHA256" ]; then
+    die "the OS install script does not match the expected SHA-256; not running it"
+  fi
   ask "Run the CachyOS install script now? It can erase the disk you choose in it." y ||
     die "OS install cancelled"
 
   info "Starting the CachyOS install script..."
-  if have_tty; then
-    as_root bash "$script" </dev/tty || die "the OS install script failed"
+  if os_script_chains "$script"; then
+    runner="$dir/run-os.sh"
+    root_file="$dir/root-device"
+    write_os_runner "$runner"
+    run_as_root_on_tty "$runner" "$script" "$root_file" || die "the OS install script failed"
+    # It exits successfully when cancelled too; only a finished install
+    # reports its root partition.
+    OS_ROOT_DEVICE="$(cat "$root_file" 2>/dev/null || true)"
+    [ -n "$OS_ROOT_DEVICE" ] || die "the operating system was not installed"
   else
-    as_root bash "$script" || die "the OS install script failed"
+    run_as_root_on_tty "$script" || die "the OS install script failed"
   fi
   rm -rf "$dir"
   info "Operating system installed."
@@ -170,12 +229,15 @@ target_ready() {
 # Mount the new system when the OS script left it unmounted: its root
 # partition, then everything in its fstab (btrfs subvolumes, /home, /boot...).
 mount_target() {
-  local device fstype
+  local device="$OS_ROOT_DEVICE" fstype
   target_ready && return 0
-  info "The new system is not mounted at $TARGET_ROOT."
-  have_tty && lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS >/dev/tty 2>/dev/null
-  device="$(ask_value "Root partition of the new system (for example /dev/nvme0n1p2):")" ||
-    return 1
+  if [ -z "$device" ]; then
+    info "The new system is not mounted at $TARGET_ROOT."
+    have_tty && lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS >/dev/tty 2>/dev/null
+    device="$(ask_value "Root partition of the new system (for example /dev/nvme0n1p2):")" ||
+      return 1
+  fi
+  info "Mounting the new system ($device) at $TARGET_ROOT..."
   if [ ! -b "$device" ]; then
     warn "$device is not a block device"
     return 1
@@ -225,7 +287,9 @@ install_into_target() {
   uid="$(awk -F: -v u="$user" '$1 == u { print $3 }' "$TARGET_ROOT/etc/passwd")"
   gid="$(awk -F: -v u="$user" '$1 == u { print $4 }' "$TARGET_ROOT/etc/passwd")"
   home="$(awk -F: -v u="$user" '$1 == u { print $6 }' "$TARGET_ROOT/etc/passwd")"
-  [ -n "$uid" ] && [ -n "$home" ] || die "user $user does not exist in the new system"
+  if [ -z "$uid" ] || [ -z "$home" ]; then
+    die "user $user does not exist in the new system"
+  fi
 
   command -v arch-chroot >/dev/null 2>&1 ||
     as_root pacman -Sy --needed --noconfirm arch-install-scripts ||
@@ -233,6 +297,13 @@ install_into_target() {
   command -v git >/dev/null 2>&1 ||
     as_root pacman -Sy --needed --noconfirm git ||
     die "git is not available"
+
+  # The install inside the chroot needs sudo, which the OS script may leave out.
+  if [ ! -x "$TARGET_ROOT/usr/bin/sudo" ]; then
+    info "Installing sudo in the new system..."
+    as_root arch-chroot "$TARGET_ROOT" pacman -S --needed --noconfirm sudo ||
+      die "sudo could not be installed in the new system"
+  fi
 
   clone="$TARGET_ROOT$home/.mixtap3"
   if [ ! -d "$clone/.git" ]; then

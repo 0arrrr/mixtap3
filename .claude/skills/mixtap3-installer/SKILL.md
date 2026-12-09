@@ -7,8 +7,12 @@ description: The Mixtap3 installer and updater - bootstrap.sh (including the Cac
 
 ## Entry points
 
-- `bootstrap.sh`: first contact. Optionally runs the CachyOS install script
-  (`MIXTAP3_OS_SCRIPT_URL`), then can install Mixtap3 into the new system from
+- `bootstrap.sh`: first contact. Optionally runs the CachyOS TUI installer
+  (`DEFAULT_OS_SCRIPT_URL` pinned to a gist revision plus
+  `DEFAULT_OS_SCRIPT_SHA256`; update both together, or
+  `MIXTAP3_OS_SCRIPT_URL`). It is sourced through a small runner that skips
+  its reboot and reads back its root partition (`os_script_chains`,
+  `write_os_runner`), then the bootstrap can install Mixtap3 into the new system from
   the live ISO with `arch-chroot` as the new user (temporary NOPASSWD sudoers
   rule, removed on exit, `MIXTAP3_CHROOT=1`). Otherwise it clones the repo into
   `~/.mixtap3`, builds the CLI into `~/.local/bin` and runs `mixtap3 install`.

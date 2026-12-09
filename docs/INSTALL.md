@@ -73,13 +73,20 @@ Boot the CachyOS live ISO, connect to the network and run the one-command
 install. The bootstrap detects the live ISO and asks:
 
 1. **Do a clean install of the operating system (CachyOS) first?** It
-   downloads the OS install script from `MIXTAP3_OS_SCRIPT_URL` (a gist page
-   URL works; it is asked for when not set), shows its SHA-256, asks for
-   confirmation and runs it. The script decides the disk, partitions and user.
-2. **Install Mixtap3 into the new system now, without rebooting?** The new
-   system must be mounted at `/mnt` (`MIXTAP3_TARGET_ROOT`); when the OS script
-   unmounted it, the bootstrap asks for the root partition and mounts it with
-   the system's own fstab (btrfs subvolumes included). Mixtap3 is cloned into
+   downloads the minimal CachyOS TUI installer
+   ([`cachyos-tui-install.sh`](https://gist.github.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae)),
+   pinned to a revision and checked against its SHA-256, asks for
+   confirmation and runs it. In it you partition by hand (for example `/` on
+   an NVMe and `/home` on an HDD), pick the kernel, the CachyOS repos for your
+   CPU, the bootloader, the optional packages, the locale and the user. Its
+   own "reboot now?" question is skipped so that Mixtap3 can come next.
+   `MIXTAP3_OS_SCRIPT_URL` runs another script instead (a gist page URL works).
+2. **Install Mixtap3 into the new system now, without rebooting?** The
+   bootstrap mounts the new system at `/mnt` (`MIXTAP3_TARGET_ROOT`) from the
+   root partition the installer used and the system's own fstab (btrfs
+   subvolumes and a separate `/home` included); with another OS script it asks
+   for the root partition. It installs `sudo` there if it was left out.
+   Mixtap3 is cloned into
    the new user's home and installed from inside `arch-chroot` as that user.
    A temporary sudoers rule lets it install packages without the new password
    and is removed when it finishes. Services, SDDM included, are enabled for
@@ -87,9 +94,8 @@ install. The bootstrap detects the live ISO and asks:
 3. **Reboot now?**
 
 ```bash
-# Non-interactive choices
-MIXTAP3_OS_SCRIPT_URL=https://gist.github.com/<user>/<id> \
-  bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/bootstrap.sh)" -- --os-install
+# Skip the first question and go straight to the CachyOS installer
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/bootstrap.sh)" -- --os-install
 ```
 
 Pass `--no-os-install` (or `MIXTAP3_OS_INSTALL=0`) to never be asked.
