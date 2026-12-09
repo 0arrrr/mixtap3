@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Logo installer screen**: `mixtap3 install` and `mixtap3 update` show a crisp, block-character Mixtap3 logo (a cassette with spinning reels and the MIXTAP3 wordmark) that fills with colour from left to right as the work progresses, with the current step and a one-line activity hint underneath. All command output goes to `~/.local/state/mixtap3/install.log` instead of the screen, and commands get no terminal input, so a hidden prompt can never hang the install. Set `MIXTAP3_VERBOSE=1` to see every command. It is skipped for dry runs, piped output, small terminals, `TERM=dumb`, `NO_COLOR` and `MIXTAP3_PLAIN=1`.
+- **Logo installer screen**: `mixtap3 install` and `mixtap3 update` show the Mixtap3 logo from the README (the cassette mark with turning reels, drawn with half blocks, next to the MIXTAP3 wordmark) that fills with colour from left to right as the work progresses, with the current step and a one-line activity hint underneath. All command output goes to `~/.local/state/mixtap3/install.log` instead of the screen, and commands get no terminal input, so a hidden prompt can never hang the install. Set `MIXTAP3_VERBOSE=1` to see every command. It is skipped for dry runs, piped output, small terminals, `TERM=dumb`, `NO_COLOR` and `MIXTAP3_PLAIN=1`.
 
 - **Clean CachyOS install from the bootstrap**: `bootstrap.sh` first offers a clean install of the operating system. It downloads and runs the CachyOS install script (`MIXTAP3_OS_SCRIPT_URL`, `--os-install`), then offers to install Mixtap3 into the new system straight from the live ISO through `arch-chroot`, without rebooting in between.
 

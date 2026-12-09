@@ -1,10 +1,11 @@
 //! The install screen: the Mixtap3 logo completing itself while the installer
 //! runs underneath.
 //!
-//! The logo is drawn with block and box-drawing characters (a cassette and the
-//! MIXTAP3 wordmark), so it stays crisp at any terminal size. It starts as a
-//! faint outline and a sweep of colour fills it from left to right as the
-//! install progresses; the reels of the cassette spin while work is running.
+//! The logo is the cassette mark of `assets/logo-mark.svg`, drawn with half
+//! blocks (two pixels per cell), next to the MIXTAP3 wordmark in block
+//! characters, so it stays crisp at any terminal size. It starts as a faint
+//! outline and a sweep of colour fills it from left to right as the install
+//! progresses; the reels turn and the tape runs while work is going on.
 //!
 //! While the screen is up, the installer's own output and the output of every
 //! command it runs are captured: file descriptors 0, 1 and 2 are pointed at the
@@ -28,15 +29,43 @@ use std::time::{Duration, Instant};
 
 type Rgb = (u8, u8, u8);
 
-/// The cassette drawn left of the wordmark. `@` marks a reel and `~` the tape
-/// between the reels; both are animated while the install runs.
-const CASSETTE: [&str; 6] = [
-    "╭────────────────╮",
-    "│ ╭────────────╮ │",
-    "│ │ (@)~~~~(@) │ │",
-    "│ ╰────────────╯ │",
-    "│   ╱────────╲   │",
-    "╰──┴──────────┴──╯",
+/// The mark of `assets/logo-mark.svg` (the README logo) as a pixel map: a
+/// rounded cassette with two reels and the tape under them. Each terminal
+/// cell shows two pixels stacked with half blocks, so the 12 rows fill the
+/// six rows of the wordmark. `#` border, `.` body, `o` reel, `*` hub,
+/// `=` tape, space outside.
+const MARK: [&str; 12] = [
+    "  ###########  ",
+    " #...........# ",
+    "#..ooo...ooo..#",
+    "#.o...o.o...o.#",
+    "#.o.*.o.o.*.o.#",
+    "#.o...o.o...o.#",
+    "#..ooo...ooo..#",
+    "#.............#",
+    "#.............#",
+    "#..=========..#",
+    " #...........# ",
+    "  ###########  ",
+];
+const MARK_WIDTH: usize = 15;
+/// Left column of each reel in `MARK`; reels span rows 2 to 6.
+const REELS: [usize; 2] = [2, 8];
+const REEL_TOP: usize = 2;
+/// The pixels of a reel's rim, clockwise from the top, relative to its corner.
+const RIM: [(usize, usize); 12] = [
+    (0, 1),
+    (0, 2),
+    (0, 3),
+    (1, 4),
+    (2, 4),
+    (3, 4),
+    (4, 3),
+    (4, 2),
+    (4, 1),
+    (3, 0),
+    (2, 0),
+    (1, 0),
 ];
 
 /// Wordmark glyphs, six rows each, in the "ANSI shadow" block style.
@@ -109,25 +138,23 @@ pub(crate) enum Layout {
     Wordmark,
 }
 
-/// The logo as rows of characters.
-pub(crate) fn art(layout: Layout) -> Vec<Vec<char>> {
+/// The wordmark as rows of characters.
+pub(crate) fn wordmark() -> Vec<Vec<char>> {
     (0..6)
-        .map(|row| {
-            let mut line = String::new();
-            if layout == Layout::Full {
-                line.push_str(CASSETTE[row]);
-                line.push_str(&" ".repeat(GAP));
-            }
-            for glyph in &GLYPHS {
-                line.push_str(glyph[row]);
-            }
-            line.chars().collect()
-        })
+        .map(|row| GLYPHS.iter().flat_map(|glyph| glyph[row].chars()).collect())
         .collect()
 }
 
+/// Columns taken by the mark and the gap after it.
+fn mark_columns(layout: Layout) -> usize {
+    match layout {
+        Layout::Full => MARK_WIDTH + GAP,
+        Layout::Wordmark => 0,
+    }
+}
+
 fn art_width(layout: Layout) -> usize {
-    art(layout)[0].len()
+    mark_columns(layout) + wordmark()[0].len()
 }
 
 /// Rows the screen uses: logo, blank, status, activity, blank, hint.
@@ -148,26 +175,12 @@ fn pick(rows: usize, cols: usize) -> Option<Layout> {
 const STOPS: [Rgb; 3] = [(0x7f, 0x65, 0xcc), (0x9b, 0x86, 0xe8), (0xc9, 0xa8, 0xff)];
 const GHOST_SOLID: Rgb = (0x2f, 0x2b, 0x44);
 const GHOST_LINE: Rgb = (0x26, 0x23, 0x37);
-const ACCENT: Rgb = (0x9b, 0x86, 0xe8);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Blank,
-    Solid,
-    Line,
-    Reel,
-    Tape,
-}
-
-fn kind(c: char) -> Kind {
-    match c {
-        ' ' => Kind::Blank,
-        '█' | '▀' | '▄' => Kind::Solid,
-        '@' => Kind::Reel,
-        '~' => Kind::Tape,
-        _ => Kind::Line,
-    }
-}
+/// The mark's colours, from `assets/logo-mark.svg`. The border is a little
+/// brighter than in the SVG so the card shows on dark terminals.
+const BODY: Rgb = (0x15, 0x13, 0x26);
+const BORDER: Rgb = (0x3a, 0x35, 0x62);
+const REEL: Rgb = (0x9b, 0x86, 0xe8);
+const TAPE: Rgb = (0x7f, 0x65, 0xcc);
 
 fn mix(a: Rgb, b: Rgb, amount: f32) -> Rgb {
     let amount = amount.clamp(0.0, 1.0);
@@ -202,6 +215,14 @@ fn colour_code(rgb: Rgb, truecolor: bool) -> String {
     }
 }
 
+fn background_code(rgb: Option<Rgb>, truecolor: bool) -> String {
+    match rgb {
+        None => "49".to_string(),
+        Some(rgb) if truecolor => format!("48;2;{};{};{}", rgb.0, rgb.1, rgb.2),
+        Some(rgb) => format!("48;5;{}", to_256(rgb)),
+    }
+}
+
 /// Nearest xterm-256 colour, for terminals without truecolor.
 fn to_256(rgb: Rgb) -> u8 {
     let (r, g, b) = rgb;
@@ -219,7 +240,94 @@ fn to_256(rgb: Rgb) -> u8 {
     16 + 36 * cube(r) + 6 * cube(g) + cube(b)
 }
 
-const SPINNER: [char; 4] = ['◐', '◓', '◑', '◒'];
+/// Where the sweep of colour is, in columns, and how much the leading edge
+/// glows right now.
+struct Sweep {
+    edge: f32,
+    pulse: f32,
+    done: bool,
+}
+
+impl Sweep {
+    fn lit(&self, x: usize) -> bool {
+        self.done || (x as f32) < self.edge
+    }
+
+    /// The leading edge of the sweep glows.
+    fn glow(&self, x: usize, rgb: Rgb) -> Rgb {
+        let behind = self.edge - x as f32;
+        if self.done || !(0.0..3.0).contains(&behind) {
+            return rgb;
+        }
+        mix(
+            rgb,
+            (255, 255, 255),
+            (1.0 - behind / 3.0) * (0.35 + 0.35 * self.pulse),
+        )
+    }
+}
+
+/// Colour of one pixel of the mark, or `None` where the terminal shows
+/// through.
+fn mark_pixel(row: usize, col: usize, sweep: &Sweep, tick: usize) -> Option<Rgb> {
+    let c = MARK[row].as_bytes()[col];
+    let lit = sweep.lit(col);
+    let rgb = match c {
+        b'#' => {
+            if lit {
+                BORDER
+            } else {
+                GHOST_LINE
+            }
+        }
+        // The body fills in with the rest but never glows: it is the card.
+        b'.' => return lit.then_some(BODY),
+        b'o' | b'*' => {
+            if !lit {
+                GHOST_SOLID
+            } else if c == b'o' && !sweep.done && on_notch(row, col, tick) {
+                // A darker notch runs round each rim, so the reels turn.
+                scale(REEL, 0.4)
+            } else {
+                REEL
+            }
+        }
+        b'=' => {
+            if !lit {
+                GHOST_SOLID
+            } else if !sweep.done && col == 3 + (tick / 2) % 9 {
+                // A glint runs along the tape from one reel to the other.
+                mix(TAPE, (255, 255, 255), 0.4)
+            } else {
+                TAPE
+            }
+        }
+        _ => return None,
+    };
+    Some(sweep.glow(col, rgb))
+}
+
+fn on_notch(row: usize, col: usize, tick: usize) -> bool {
+    let first = (tick / 2) % RIM.len();
+    REELS.iter().any(|&left| {
+        [first, (first + 1) % RIM.len()].iter().any(|&index| {
+            let (dy, dx) = RIM[index];
+            row == REEL_TOP + dy && col == left + dx
+        })
+    })
+}
+
+/// One cell of the mark: the upper pixel drawn in the foreground of `▀`,
+/// the lower one in its background (or the other way round with `▄`).
+fn mark_cell(top: Option<Rgb>, bottom: Option<Rgb>) -> (char, Option<Rgb>, Option<Rgb>) {
+    match (top, bottom) {
+        (None, None) => (' ', None, None),
+        (Some(top), None) => ('▀', Some(top), None),
+        (None, Some(bottom)) => ('▄', Some(bottom), None),
+        (Some(top), Some(bottom)) if top == bottom => ('█', Some(top), None),
+        (Some(top), Some(bottom)) => ('▀', Some(top), Some(bottom)),
+    }
+}
 
 /// Render the logo for a given progress. Every line is exactly as wide as the
 /// art, ignoring escape sequences. Kept apart from the terminal for tests.
@@ -229,59 +337,78 @@ pub(crate) fn render_logo(
     tick: usize,
     truecolor: bool,
 ) -> Vec<String> {
-    let rows = art(layout);
-    let width = rows[0].len();
+    let width = art_width(layout);
+    let offset = mark_columns(layout);
     let progress = progress.clamp(0.0, 1.0);
-    let done = progress >= 1.0;
     // The sweep runs a little past both ends so 0% is all outline and 100%
     // is all colour.
-    let edge = progress * (width as f32 + 6.0) - 3.0;
-    let pulse = 0.5 + 0.5 * (tick as f32 * 0.35).sin();
+    let sweep = Sweep {
+        edge: progress * (width as f32 + 6.0) - 3.0,
+        pulse: 0.5 + 0.5 * (tick as f32 * 0.35).sin(),
+        done: progress >= 1.0,
+    };
 
-    rows.iter()
-        .map(|row| {
+    wordmark()
+        .iter()
+        .enumerate()
+        .map(|(row, glyphs)| {
             let mut line = String::new();
-            let mut last: Option<String> = None;
-            for (x, &c) in row.iter().enumerate() {
-                let k = kind(c);
-                if k == Kind::Blank {
-                    line.push(' ');
+            // The colours in force, so escape sequences are only written on
+            // change. A blank cell only needs the right background.
+            let mut fg_now = String::new();
+            let mut bg_now = String::from("49");
+            let mut paint = |line: &mut String, glyph: char, fg: Option<Rgb>, bg: Option<Rgb>| {
+                let mut codes = Vec::new();
+                let bg = background_code(bg, truecolor);
+                if bg != bg_now {
+                    codes.push(bg.clone());
+                    bg_now = bg;
+                }
+                if let Some(fg) = fg.filter(|_| glyph != ' ') {
+                    let fg = colour_code(fg, truecolor);
+                    if fg != fg_now {
+                        codes.push(fg.clone());
+                        fg_now = fg;
+                    }
+                }
+                if !codes.is_empty() {
+                    line.push_str(&format!("\x1b[{}m", codes.join(";")));
+                }
+                line.push(glyph);
+            };
+
+            if layout == Layout::Full {
+                for col in 0..MARK_WIDTH {
+                    let top = mark_pixel(row * 2, col, &sweep, tick);
+                    let bottom = mark_pixel(row * 2 + 1, col, &sweep, tick);
+                    let (glyph, fg, bg) = mark_cell(top, bottom);
+                    paint(&mut line, glyph, fg, bg);
+                }
+                for _ in 0..GAP {
+                    paint(&mut line, ' ', None, None);
+                }
+            }
+
+            for (index, &c) in glyphs.iter().enumerate() {
+                if c == ' ' {
+                    paint(&mut line, ' ', None, None);
                     continue;
                 }
-                let lit = done || (x as f32) < edge;
+                let x = offset + index;
                 let base = gradient(x, width);
-                let (glyph, rgb) = match k {
-                    Kind::Reel => {
-                        let glyph = if done {
-                            '◉'
-                        } else {
-                            SPINNER[(tick / 2) % SPINNER.len()]
-                        };
-                        (glyph, if lit { ACCENT } else { scale(ACCENT, 0.55) })
-                    }
-                    Kind::Tape => {
-                        // The tape runs from one reel to the other.
-                        let moving = !done && (x + tick / 2) % 3 == 0;
-                        let glyph = if moving { '─' } else { '━' };
-                        (glyph, if lit { scale(base, 0.8) } else { GHOST_LINE })
-                    }
-                    Kind::Solid => (c, if lit { base } else { GHOST_SOLID }),
-                    Kind::Line => (c, if lit { scale(base, 0.62) } else { GHOST_LINE }),
-                    Kind::Blank => unreachable!(),
+                let solid = matches!(c, '█' | '▀' | '▄');
+                let rgb = match (sweep.lit(x), solid) {
+                    (true, true) => base,
+                    (true, false) => scale(base, 0.62),
+                    (false, true) => GHOST_SOLID,
+                    (false, false) => GHOST_LINE,
                 };
-                // The leading edge of the sweep glows.
-                let rgb = if !done && lit && edge - (x as f32) < 3.0 {
-                    let near = 1.0 - (edge - x as f32) / 3.0;
-                    mix(rgb, (255, 255, 255), near * (0.35 + 0.35 * pulse))
+                let rgb = if sweep.lit(x) {
+                    sweep.glow(x, rgb)
                 } else {
                     rgb
                 };
-                let code = colour_code(rgb, truecolor);
-                if last.as_deref() != Some(code.as_str()) {
-                    line.push_str(&format!("\x1b[{code}m"));
-                    last = Some(code);
-                }
-                line.push(glyph);
+                paint(&mut line, c, Some(rgb), None);
             }
             line.push_str("\x1b[0m");
             line
@@ -823,21 +950,36 @@ mod tests {
                 assert_eq!(row.chars().count(), width, "{row:?}");
             }
         }
-        for row in CASSETTE {
-            assert_eq!(row.chars().count(), CASSETTE[0].chars().count());
+    }
+
+    #[test]
+    fn the_mark_matches_the_readme_logo() {
+        for row in MARK {
+            assert_eq!(row.len(), MARK_WIDTH, "{row:?}");
+        }
+        // Two reels, each a rim of twelve pixels round a hub, and the tape.
+        let count = |c: char| MARK.iter().map(|row| row.matches(c).count()).sum::<usize>();
+        assert_eq!(count('o'), 2 * RIM.len());
+        assert_eq!(count('*'), 2);
+        assert!(count('=') > 5);
+        for left in REELS {
+            for (dy, dx) in RIM {
+                assert_eq!(MARK[REEL_TOP + dy].as_bytes()[left + dx], b'o');
+            }
+            assert_eq!(MARK[REEL_TOP + 2].as_bytes()[left + 2], b'*');
         }
     }
 
     #[test]
     fn the_wordmark_reads_mixtap3() {
-        let rows = art(Layout::Wordmark);
+        let rows = wordmark();
         let first: String = rows[0].iter().collect();
         assert_eq!(
             first,
             "███╗   ███╗██╗██╗  ██╗████████╗ █████╗ ██████╗ ██████╗ "
         );
         assert_eq!(art_width(Layout::Wordmark), 55);
-        assert_eq!(art_width(Layout::Full), 18 + GAP + 55);
+        assert_eq!(art_width(Layout::Full), MARK_WIDTH + GAP + 55);
     }
 
     #[test]
@@ -895,14 +1037,20 @@ mod tests {
             "38;2;{};{};{}",
             GHOST_SOLID.0, GHOST_SOLID.1, GHOST_SOLID.2
         )));
-        assert!(visible(&done).contains('◉'));
+        let reel = format!("38;2;{};{};{}", REEL.0, REEL.1, REEL.2);
+        assert!(done.contains(&reel));
+        assert!(!ghost.contains(&reel));
     }
 
     #[test]
     fn reels_spin_while_installing() {
-        let a = visible(&render_logo(Layout::Full, 0.3, 0, true)[2]);
-        let b = visible(&render_logo(Layout::Full, 0.3, 2, true)[2]);
+        // The notch on the rims moves; once done the reels stand still.
+        let a = render_logo(Layout::Full, 0.6, 0, true).join("");
+        let b = render_logo(Layout::Full, 0.6, 2, true).join("");
         assert_ne!(a, b);
+        let a = render_logo(Layout::Full, 1.0, 0, true).join("");
+        let b = render_logo(Layout::Full, 1.0, 2, true).join("");
+        assert_eq!(a, b);
     }
 
     #[test]
