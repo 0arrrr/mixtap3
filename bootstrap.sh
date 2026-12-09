@@ -139,6 +139,81 @@ raw_script_url() {
   esac
 }
 
+# ── network check ────────────────────────────────────────────────────────────
+# Any HTTP answer proves the host is reachable: a CDN may answer a bare request
+# with 403 or 404, which is not a network problem.
+probe_host() {
+  local code
+  code="$(curl -sS -o /dev/null -L -r 0-0 --connect-timeout 10 --max-time 25 \
+    -w '%{http_code}' "$@" 2>"$PROBE_ERR")" || true
+  [ -n "$code" ] && [ "$code" != 000 ]
+}
+
+# Hosts the CachyOS install downloads from: the main mirror, the first mirror
+# of the live ISO's mirror list and the Arch Linux geo mirror.
+os_mirror_hosts() {
+  local first=""
+  printf '%s\n' mirror.cachyos.org
+  if [ -f /etc/pacman.d/cachyos-mirrorlist ]; then
+    first="$(sed -n 's|^[[:space:]]*Server[[:space:]]*=[[:space:]]*https\{0,1\}://\([^/]*\).*|\1|p' \
+      /etc/pacman.d/cachyos-mirrorlist | head -n1)"
+  fi
+  [ -n "$first" ] && [ "$first" != mirror.cachyos.org ] && printf '%s\n' "$first"
+  printf '%s\n' geo.mirror.pkgbuild.com
+}
+
+# Waits for the CachyOS mirrors to be reachable (up to three rounds) and, when
+# they are not, says why: DNS, timeout, TLS (a wrong clock), or broken IPv6.
+check_os_network() {
+  local round host reached="" ipv4_only="" report=""
+  local -a hosts
+  mapfile -t hosts < <(os_mirror_hosts)
+  PROBE_ERR="$(mktemp /tmp/mixtap3-net.XXXXXX)"
+  info "Checking the network (CachyOS mirrors)..."
+  for round in 1 2 3; do
+    for host in "${hosts[@]}"; do
+      if probe_host "https://$host/"; then
+        reached="$host"
+        break 2
+      fi
+      if probe_host -4 "https://$host/"; then
+        reached="$host"
+        ipv4_only=1
+        break 2
+      fi
+    done
+    [ "$round" -lt 3 ] && sleep $((round * 3))
+  done
+
+  if [ -n "$reached" ]; then
+    rm -f "$PROBE_ERR"
+    if [ -n "$ipv4_only" ]; then
+      warn "$reached only answers over IPv4: IPv6 looks broken on this network."
+      warn "If downloads stall, turn IPv6 off: nmcli connection modify <name> ipv6.method disabled"
+    fi
+    info "Network OK ($reached)."
+    return 0
+  fi
+
+  for host in "${hosts[@]}"; do
+    probe_host "https://$host/" || true
+    report+="    $host: $(head -c 200 "$PROBE_ERR" | tr '\n' ' ')"$'\n'
+    if ! getent hosts "$host" >/dev/null 2>&1; then
+      report+="      (the name does not resolve: DNS problem)"$'\n'
+    fi
+  done
+  rm -f "$PROBE_ERR"
+  printf '[bootstrap] error: the CachyOS mirrors cannot be reached:\n%s' "$report" >&2
+  printf '[bootstrap] date on this machine: %s (a wrong clock breaks TLS)\n' "$(date -u)" >&2
+  if command -v ip >/dev/null 2>&1; then
+    printf '[bootstrap] network interfaces:\n' >&2
+    ip -brief address 2>/dev/null | sed 's/^/    /' >&2
+    ip route show default 2>/dev/null | grep -q . ||
+      printf '    (there is no default route: not connected)\n' >&2
+  fi
+  die "connect to the network (nmcli device wifi connect <ssid> --ask, or iwctl) and run the bootstrap again"
+}
+
 # Can the OS install script be chained to this bootstrap? The CachyOS TUI
 # installer can be sourced without running (its main is guarded), which lets
 # its own reboot be skipped and its root partition be read back.
@@ -148,9 +223,11 @@ os_script_chains() {
     grep -q '^root_dev()' "$1" && grep -q '^ui_yesno()' "$1" && grep -q '^ui_msg()' "$1"
 }
 
-# Runs the CachyOS TUI installer with two changes: when it finishes it writes
-# its root partition to a file instead of offering to reboot, so Mixtap3 can
-# be installed before the reboot. Everything else is the script as it is.
+# Runs the CachyOS TUI installer with these changes: its one-shot network probe
+# is skipped (the bootstrap has just checked the mirrors, with retries), and
+# when it finishes it writes its root partition to a file instead of offering
+# to reboot, so Mixtap3 can be installed before the reboot. Everything else is
+# the script as it is.
 write_os_runner() {
   cat >"$1" <<'RUNNER'
 script=$1
@@ -159,6 +236,12 @@ shift 2
 # shellcheck source=/dev/null
 source "$script"
 reboot() { :; }
+curl() {
+  if [[ " $* " == *" -fsI "*"://mirror.cachyos.org "* ]]; then
+    return 0
+  fi
+  command curl "$@"
+}
 eval "$(declare -f ui_yesno | sed '1s/^ui_yesno/os_ui_yesno/')"
 ui_yesno() {
   if [[ $1 == "Instalación completa" ]]; then
@@ -204,6 +287,7 @@ run_os_install() {
   fi
   ask "Run the CachyOS install script now? It can erase the disk you choose in it." y ||
     die "OS install cancelled"
+  check_os_network
 
   info "Starting the CachyOS install script..."
   if os_script_chains "$script"; then
