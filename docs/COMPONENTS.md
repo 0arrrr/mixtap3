@@ -24,8 +24,8 @@ It is a tab-separated file with one row per component:
 | --- | --- |
 | `id` | Stable identifier used by preferences and scripts. |
 | `label` | Human-readable name. |
-| `category` | `core`, `terminal`, `desktop`, `apps` or `system`. |
-| `core` | `1` for core components, `0` otherwise. |
+| `category` | `core`, `terminal`, `desktop`, `apps`, `browser`, `ai` or `system`. |
+| `core` | `1` for core components, `0` for optional components (on by default), `opt` for opt-in components (off until chosen). |
 | `paths` | Comma-separated repository paths (`config/kitty`, `home/.zshrc`). |
 | `packages` | Comma-separated package names installed by the installer. |
 | `theme` | Comma-separated appliers from `theme_appliers/`. |
@@ -55,6 +55,18 @@ ids are ignored at runtime and reported by `validate`. Core ids are ignored.
 
 A component that is not listed is enabled. New components added upstream are
 therefore enabled by default and appear in the next interactive selection.
+
+Opt-in components (`opt` in the `core` column: Zen Browser and the AI agents)
+are the exception: they stay off until they are chosen, and the choice is
+saved as a `+id` line:
+
+```text
+# Mixtap3 preferences v1
+kitty
++claude-code
+```
+
+The Rust CLI, the Python helper and the bash scripts all read `+id` lines.
 
 ## What "disabled" means
 

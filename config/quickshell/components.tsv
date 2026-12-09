@@ -1,6 +1,7 @@
 # Mixtap3 component manifest
 # Columns: id, label, category, core, paths, packages, theme, font, reload, description
 # Lists are comma-separated. Paths are relative to the repository root.
+# core: 1 = always installed, 0 = optional (on by default), opt = opt-in (off by default).
 id	label	category	core	paths	packages	theme	font	reload	description
 quickshell	Quickshell shell	core	1	config/quickshell	quickshell,python-pyte,polkit-gnome				Core shell, bar and widgets
 hyprland	Hyprland	core	1	config/hypr	hyprland,hypridle,hyprpicker,hyprsunset,xdg-desktop-portal-hyprland,awww	hyprland		hyprctl reload	Hyprland configuration, colors and keybinds
@@ -18,6 +19,10 @@ sddm	SDDM login screen	desktop	0		sddm	sddm	sddm		SDDM theme and font
 cursor	Cursor theme	desktop	0		bibata-cursor-theme-bin	cursor			Cursor theme and size
 font-sync	Font synchronization	desktop	0						System-wide font propagation to supported apps
 obsidian	Obsidian	apps	0			obsidian			Obsidian color snippet
+zen-browser	Zen Browser	browser	opt		zen-browser-bin				Privacy-focused Firefox-based web browser (opt-in)
+claude-code	Claude Code	ai	opt		claude-code				Claude Code CLI with the Mixtap3 agents, skills and Engram memory (opt-in)
+claude-desktop	Claude Desktop	ai	opt		claude-desktop				Claude desktop app with the Engram MCP server (opt-in)
+opencode	OpenCode	ai	opt		opencode				OpenCode agent with the Mixtap3 agents, skills and Engram memory (opt-in)
 dunst	Dunst notifications	system	0						Disable dunst (Quickshell handles notifications)
 battery	Battery charge limit	system	0						Laptop battery charge limit and sudoers rule
 ddc	External monitor brightness	system	0		ddcutil				DDC/CI brightness support (i2c)

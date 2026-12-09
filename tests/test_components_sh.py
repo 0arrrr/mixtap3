@@ -172,9 +172,32 @@ class BashComponentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Enabled (18):", result.stdout)
         self.assertIn("Quickshell shell", result.stdout)
-        self.assertIn("Skipped (2):", result.stdout)
+        # The four opt-in components are skipped until they are turned on.
+        self.assertIn("Skipped (6):", result.stdout)
         self.assertIn("Kitty terminal", result.stdout)
+        self.assertIn("Claude Code", result.stdout)
         self.assertIn("Skipped components keep their existing files.", result.stdout)
+
+    def test_opt_in_components_need_a_plus_line(self):
+        result = self.run_bash(
+            "component_enabled opencode && echo on || echo off\n"
+            "component_enabled claude-code && echo on || echo off\n"
+            "prefs_add kitty\ncat \"$PREFS_FILE\"",
+            prefs="+opencode\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[:2], ["on", "off"])
+        self.assertIn("kitty", lines)
+        self.assertIn("+opencode", lines)
+
+    def test_include_turns_an_opt_in_component_on(self):
+        result = self.run_bash(
+            "prefs_remove claude-code\n"
+            "component_enabled claude-code && echo on || echo off",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "on")
 
     def test_mixtap3_version_matches_the_manifest(self):
         result = self.run_bash("mixtap3_version")

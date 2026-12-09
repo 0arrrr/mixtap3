@@ -8,7 +8,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::ai;
 use crate::aur;
+use crate::cassette::Step;
 use crate::cli::InstallArgs;
 use crate::manifest::Manifest;
 use crate::prefs;
@@ -36,14 +38,45 @@ const BATTERY_HELPER_PATH: &str = "/usr/local/bin/mixtap3-battery-limit";
 /// and removed when an older release left it in a state sudo cannot parse.
 const BATTERY_RULE_PATH: &str = "/etc/sudoers.d/quickshell-battery";
 
-/// Sections that move the cassette tape, in the order `run` prints them.
-const INSTALL_STEPS: [&str; 6] = [
-    "Packages",
-    "System integration",
-    "Dotfiles",
-    "Wallpapers",
-    "Theme and desktop",
-    "Services",
+/// Sections that complete the logo, in the order `run` prints them. The
+/// weight is the share of the logo each one fills and `tau` how slowly the
+/// colour creeps while it runs (long steps creep slowly).
+const INSTALL_STEPS: [Step; 7] = [
+    Step {
+        title: "Packages",
+        weight: 45.0,
+        tau: 240.0,
+    },
+    Step {
+        title: "System integration",
+        weight: 4.0,
+        tau: 10.0,
+    },
+    Step {
+        title: "Dotfiles",
+        weight: 4.0,
+        tau: 6.0,
+    },
+    Step {
+        title: "Wallpapers",
+        weight: 14.0,
+        tau: 60.0,
+    },
+    Step {
+        title: "Theme and desktop",
+        weight: 15.0,
+        tau: 45.0,
+    },
+    Step {
+        title: "AI agents",
+        weight: 12.0,
+        tau: 60.0,
+    },
+    Step {
+        title: "Services",
+        weight: 6.0,
+        tau: 8.0,
+    },
 ];
 
 pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
@@ -71,7 +104,7 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     // file is never touched, exactly like install.sh.
     let (prefs_path, dry_prefs) = prepare_prefs(args.dry_run)?;
 
-    let mut disabled = prefs::load(&prefs_path)?;
+    let mut disabled = prefs::load_with(&prefs_path, &manifest)?;
     for warning in prefs::validate(&manifest, &disabled) {
         ctx.warn(&warning);
     }
@@ -111,10 +144,17 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
         }
     }
 
-    preflight(&ctx)?;
+    if ctx.chroot {
+        ctx.info("Installing into a new system from the live ISO (chroot): services are enabled for the first boot.");
+    }
 
-    // The cassette stays on screen while the steps run; it needs a real
-    // terminal, so a dry run and piped output keep the plain log.
+    preflight(&ctx)?;
+    // Every question is asked before the logo takes over the screen.
+    let helper = resolve_aur_helper(&ctx, &args)?;
+
+    // The logo stays on screen while the steps run and the details go to the
+    // install log; it needs a real terminal, so a dry run and piped output
+    // keep the plain log.
     let cassette = if ctx.dry_run {
         None
     } else {
@@ -122,7 +162,6 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     };
 
     ctx.section("Packages");
-    let helper = resolve_aur_helper(&ctx, &args)?;
     install_packages(&ctx, &manifest, &disabled, &args, &helper);
 
     ctx.section("System integration");
@@ -135,6 +174,7 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
 
     ctx.section("Wallpapers");
     install_wallpapers(&ctx);
+    set_default_wallpaper(&ctx, &manifest, &disabled);
 
     ctx.section("Theme and desktop");
     configure_gtk(&ctx, &manifest, &disabled);
@@ -152,8 +192,12 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
         ctx.warn("fnm not found in PATH. Make sure ~/.local/bin is in your PATH and re-run.");
     }
 
+    ctx.section("AI agents");
+    ai::configure(&ctx, &manifest, &disabled, &helper, args.no_packages);
+
     ctx.section("Services");
     configure_services(&ctx, &manifest, &disabled);
+    enable_sddm(&ctx, &manifest, &disabled);
 
     run_reloads(&ctx, &manifest, &disabled);
 
@@ -176,13 +220,22 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     ui::finish("Installation complete");
     ui::ok(&format!("Backup saved at: {}", ctx.backup_dir.display()));
     print_summary(&manifest, &disabled);
-    ui::next_steps(&[
+    report_warnings(&ctx);
+    let mut steps = vec![
         "Reboot to apply every change.",
         "Review docs/SETUP.md and add more wallpapers if you like.",
-        "Pull new changes and run ./update.sh when needed.",
-    ]);
+        "Run `mixtap3 update --pull` to get new versions.",
+    ];
+    if !ai::selected(&manifest, &disabled).is_empty() {
+        steps.push("Open your AI agent: Engram memory and the Mixtap3 agents and skills are already connected.");
+    }
+    ui::next_steps(&steps);
     println!();
 
+    if ctx.chroot {
+        // The live ISO script reboots once the chroot is done.
+        return Ok(0);
+    }
     if args.selection.no_input {
         ctx.warn("Please remember to reboot later for all changes to take effect.");
     } else if ui::confirm("Reboot now?", false) {
@@ -200,6 +253,164 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     }
 
     Ok(0)
+}
+
+/// Point at the warnings log when something went wrong, since the details
+/// were hidden behind the logo.
+fn report_warnings(ctx: &Ctx) {
+    let Some(path) = &ctx.error_log else {
+        return;
+    };
+    let count = fs::read_to_string(path)
+        .map(|content| {
+            content
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count()
+        })
+        .unwrap_or(0);
+    if count > 0 {
+        ui::warn(&format!(
+            "{count} warning(s) during the installation; see {}",
+            path.display()
+        ));
+        if let Some(log) = crate::cassette::log_path().filter(|log| log.is_file()) {
+            ui::info(&format!("Full installation log: {}", log.display()));
+        }
+    }
+}
+
+/// Whether the installer runs inside a chroot, such as a new system installed
+/// from the live ISO. Services cannot be started there, only enabled.
+pub(crate) fn in_chroot() -> bool {
+    if let Ok(value) = env::var("MIXTAP3_CHROOT") {
+        return !value.is_empty() && value != "0";
+    }
+    Command::new("systemd-detect-virt")
+        .arg("--chroot")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Pick a random wallpaper from ~/Pictures/Wallpapers as the default, so the
+/// first login already has a wallpaper and a matching colour scheme. A
+/// wallpaper the user already chose is kept.
+fn set_default_wallpaper(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
+    let wallpaper_dir = ctx.home.join("Pictures/Wallpapers");
+    let cache_dir = ctx.home.join(".cache/quickshell");
+    let current_file = cache_dir.join("current_wallpaper");
+
+    if let Ok(current) = fs::read_to_string(&current_file) {
+        let current = current.trim();
+        let path = if current.starts_with('/') {
+            PathBuf::from(current)
+        } else {
+            wallpaper_dir.join(current)
+        };
+        if !current.is_empty() && path.is_file() {
+            ctx.ok("Keeping the current wallpaper.");
+            return;
+        }
+    }
+
+    let mut images = Vec::new();
+    collect_images(&wallpaper_dir, &mut images);
+    images.sort();
+    if images.is_empty() {
+        if ctx.dry_run {
+            println!(
+                "[dry-run] would pick a random wallpaper from {}",
+                wallpaper_dir.display()
+            );
+        } else {
+            ctx.warn("No wallpapers found in ~/Pictures/Wallpapers; choose one after logging in.");
+        }
+        return;
+    }
+
+    let chosen = &images[(unique_suffix() % images.len() as u128) as usize];
+    // Wallpapers directly in the folder are saved by name, like the selector
+    // does; nested ones by full path.
+    let name = match chosen.strip_prefix(&wallpaper_dir) {
+        Ok(relative) if relative.components().count() == 1 => {
+            relative.to_string_lossy().to_string()
+        }
+        _ => chosen.to_string_lossy().to_string(),
+    };
+    ctx.info(&format!("Default wallpaper: {name}"));
+    if ctx.dry_run {
+        println!("[dry-run] would write {}", current_file.display());
+        return;
+    }
+
+    if fs::create_dir_all(&cache_dir).is_err() || fs::write(&current_file, &name).is_err() {
+        ctx.warn("Could not save the default wallpaper.");
+        return;
+    }
+    if enabled(manifest, disabled, "sddm") {
+        let sddm_dir = Path::new("/var/tmp/sddm-theme");
+        if fs::create_dir_all(sddm_dir).is_ok() {
+            let _ = fs::write(sddm_dir.join("current_wallpaper"), &name);
+        }
+    }
+
+    // Generate the colour scheme from the wallpaper and apply it to every
+    // enabled component, as the wallpaper selector does.
+    let scripts = ctx.home.join(".config/quickshell/Scripts/theme");
+    let generator = scripts.join("generate_theme.py");
+    let applier = scripts.join("apply_theme.py");
+    if generator.is_file() && applier.is_file() {
+        let chosen_string = chosen.to_string_lossy().to_string();
+        let generator_string = generator.to_string_lossy().to_string();
+        let applier_string = applier.to_string_lossy().to_string();
+        let generated = ctx.run_quiet(
+            "python3",
+            &strs([generator_string.as_str(), chosen_string.as_str(), "True"]),
+        );
+        if generated && ctx.run_quiet("python3", &strs([applier_string.as_str()])) {
+            ctx.ok("Colour scheme generated from the wallpaper.");
+        } else {
+            ctx.warn("Could not generate the colour scheme; it is created on the first login.");
+        }
+    }
+    ctx.ok("Random wallpaper set as the default.");
+}
+
+/// Enable SDDM so the next boot opens the Mixtap3 login screen. It is only
+/// enabled, never started: starting it would replace the installer's terminal.
+/// Another display manager that holds display-manager.service is replaced.
+pub(crate) fn enable_sddm(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
+    if !enabled(manifest, disabled, "sddm") {
+        ctx.info("Skipping SDDM (sddm component disabled).");
+        return;
+    }
+    if ctx.dry_run {
+        println!("[dry-run] sudo systemctl enable --force sddm.service");
+        return;
+    }
+    if service_enabled("sddm.service") {
+        ctx.ok("sddm.service is already enabled.");
+        return;
+    }
+    if let Ok(current) = fs::read_link("/etc/systemd/system/display-manager.service") {
+        if let Some(name) = current.file_name() {
+            ctx.info(&format!(
+                "Replacing {} with sddm as the login manager.",
+                name.to_string_lossy()
+            ));
+        }
+    }
+    if ctx.run(
+        "sudo",
+        &strs(["systemctl", "enable", "--force", "sddm.service"]),
+    ) {
+        ctx.ok("sddm.service enabled; the login screen starts on the next boot.");
+    } else {
+        ctx.warn("Could not enable sddm.service. Run: sudo systemctl enable --force sddm.service");
+    }
 }
 
 /// Create the preferences file used by the pipeline.
@@ -586,7 +797,9 @@ pub(crate) fn configure_ddc(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<
         ctx.warn("Could not write /etc/modules-load.d/i2c-dev.conf.");
     }
 
-    if ctx.run("sudo", &strs(["modprobe", "i2c-dev"])) {
+    if ctx.chroot {
+        ctx.info("i2c-dev will load on the first boot.");
+    } else if ctx.run("sudo", &strs(["modprobe", "i2c-dev"])) {
         ctx.ok("i2c-dev loaded.");
     } else {
         ctx.warn("Could not load i2c-dev now; it will load after the reboot.");
@@ -1015,7 +1228,7 @@ fn configure_gtk(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
     ] {
         if let Some(value) = ini_value(&content, ini_key) {
             if !value.is_empty() {
-                let _ = ctx.run_quiet("gsettings", &strs(["set", schema, gsettings_key, &value]));
+                let _ = ctx.gsettings(&strs(["set", schema, gsettings_key, &value]));
             }
         }
     }
@@ -1024,10 +1237,7 @@ fn configure_gtk(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
         .filter(|value| value == "1")
         .map(|_| "prefer-dark")
         .unwrap_or("default");
-    let _ = ctx.run_quiet(
-        "gsettings",
-        &strs(["set", schema, "color-scheme", color_scheme]),
-    );
+    let _ = ctx.gsettings(&strs(["set", schema, "color-scheme", color_scheme]));
     ctx.ok("GTK theme applied via gsettings.");
 }
 
@@ -1253,6 +1463,7 @@ fn configure_dunst(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) 
         .status()
         .map(|status| status.success())
         .unwrap_or(false)
+        || mask_user_unit(ctx, "dunst.service")
     {
         ctx.ok("dunst.service masked.");
     } else {
@@ -1283,6 +1494,20 @@ fn configure_dunst(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) 
     } else {
         ctx.warn("dunst may still handle notifications.");
     }
+}
+
+/// Mask a user unit without a running user manager, as `systemctl --user
+/// mask` would: a link to /dev/null in ~/.config/systemd/user.
+pub(crate) fn mask_user_unit(ctx: &Ctx, unit: &str) -> bool {
+    let dir = ctx.home.join(".config/systemd/user");
+    let link = dir.join(unit);
+    if fs::read_link(&link).is_ok_and(|target| target == Path::new("/dev/null")) {
+        return true;
+    }
+    if link.exists() || fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    std::os::unix::fs::symlink("/dev/null", &link).is_ok()
 }
 
 pub(crate) fn configure_zsh(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
@@ -1383,6 +1608,15 @@ pub(crate) fn configure_services(ctx: &Ctx, manifest: &Manifest, disabled: &BTre
 
     ctx.info("Checking and enabling system services (NetworkManager, bluetooth, power-profiles-daemon)...");
     for service in SERVICES {
+        if ctx.chroot {
+            // Nothing can be started in a chroot; the services start on boot.
+            if service_enabled(service) {
+                ctx.ok(&format!("{service} is already enabled."));
+            } else if !ctx.run("sudo", &strs(["systemctl", "enable", service])) {
+                ctx.warn(&format!("Failed to enable {service}."));
+            }
+            continue;
+        }
         let enabled = service_enabled(service);
         let active = service_active(service);
         if !enabled || !active {
@@ -1397,6 +1631,9 @@ pub(crate) fn configure_services(ctx: &Ctx, manifest: &Manifest, disabled: &BTre
 }
 
 pub(crate) fn run_reloads(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) {
+    if ctx.chroot {
+        return;
+    }
     for component in manifest.components() {
         if component.core || disabled.contains(&component.id) || component.reload.is_empty() {
             continue;
@@ -1667,7 +1904,9 @@ pub(crate) struct Ctx {
     pub(crate) user: String,
     pub(crate) backup_dir: PathBuf,
     pub(crate) dry_run: bool,
-    error_log: Option<PathBuf>,
+    /// Running inside a chroot (a new system installed from the live ISO).
+    pub(crate) chroot: bool,
+    pub(crate) error_log: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -1678,8 +1917,22 @@ impl Ctx {
             user: current_user(),
             backup_dir: home.join(".mixtap3_backup").join(timestamp()),
             dry_run,
+            chroot: in_chroot(),
             error_log: error_log_path(home, dry_run),
         }
+    }
+
+    /// Run gsettings, inside a private D-Bus session when there is none
+    /// (from a TTY or a chroot), so the values still reach dconf.
+    pub(crate) fn gsettings(&self, args: &[String]) -> bool {
+        if env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
+            && process::which("dbus-run-session").is_some()
+        {
+            let mut command = strs(["--", "gsettings"]);
+            command.extend(args.iter().cloned());
+            return self.run_quiet("dbus-run-session", &command);
+        }
+        self.run_quiet("gsettings", args)
     }
 
     pub(crate) fn info(&self, message: &str) {

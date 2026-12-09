@@ -30,6 +30,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/boot
 
 The bootstrap script:
 
+0. asks whether to do a clean install of the operating system first (see
+   [Clean install from the live ISO](#clean-install-from-the-live-iso));
 1. installs `git`, `base-devel` and Rust when they are missing;
 2. clones Mixtap3 into `~/.mixtap3` (or updates an existing clone);
 3. builds the CLI and installs it in `~/.local/bin/mixtap3`;
@@ -64,6 +66,47 @@ MIXTAP3_REF=v2.3.0 bash /tmp/mixtap3-bootstrap.sh
 Useful overrides: `MIXTAP3_DIR` (clone directory), `MIXTAP3_BIN_DIR` (CLI
 destination), `MIXTAP3_REPO_URL` (remote) and `MIXTAP3_REF` (branch or tag).
 See [ADVANCED.md](ADVANCED.md#bootstrap-environment-variables).
+
+### Clean install from the live ISO
+
+Boot the CachyOS live ISO, connect to the network and run the one-command
+install. The bootstrap detects the live ISO and asks:
+
+1. **Do a clean install of the operating system (CachyOS) first?** It
+   downloads the minimal CachyOS TUI installer
+   ([`cachyos-tui-install.sh`](https://gist.github.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae)),
+   pinned to a revision and checked against its SHA-256, asks for
+   confirmation and runs it. In it you partition by hand (for example `/` on
+   an NVMe and `/home` on an HDD), pick the kernel, the CachyOS repos for your
+   CPU, the bootloader, the optional packages, the locale and the user. Its
+   own "reboot now?" question is skipped so that Mixtap3 can come next.
+   `MIXTAP3_OS_SCRIPT_URL` runs another script instead (a gist page URL works).
+2. **Install Mixtap3 into the new system now, without rebooting?** The
+   bootstrap mounts the new system at `/mnt` (`MIXTAP3_TARGET_ROOT`) from the
+   root partition the installer used and the system's own fstab (btrfs
+   subvolumes and a separate `/home` included); with another OS script it asks
+   for the root partition. It installs `sudo` there if it was left out.
+   Mixtap3 is cloned into
+   the new user's home and installed from inside `arch-chroot` as that user.
+   A temporary sudoers rule lets it install packages without the new password
+   and is removed when it finishes. Services, SDDM included, are enabled for
+   the first boot.
+3. **Reboot now?**
+
+```bash
+# Skip the first question and go straight to the CachyOS installer
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/bootstrap.sh)" -- --os-install
+```
+
+Pass `--no-os-install` (or `MIXTAP3_OS_INSTALL=0`) to never be asked.
+
+### What you see during the install
+
+Once the questions are answered, the screen shows only the Mixtap3 logo
+filling with colour, the current step and what is happening. Every command's
+output goes to `~/.local/state/mixtap3/install.log`, warnings to
+`~/install_errors.log`, and the summary at the end points to both when
+something went wrong. Set `MIXTAP3_VERBOSE=1` to watch every command instead.
 
 ### From git
 

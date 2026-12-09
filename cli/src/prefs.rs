@@ -25,11 +25,48 @@ pub fn load(path: &Path) -> Result<BTreeSet<String>> {
     Ok(parse(&content))
 }
 
+/// Load the disabled components and apply the opt-in defaults: an opt-in
+/// component is disabled unless the file has a `+id` line for it.
+pub fn load_with(path: &Path, manifest: &Manifest) -> Result<BTreeSet<String>> {
+    let content = if path.is_file() {
+        fs::read_to_string(path)
+            .with_context(|| format!("could not read preferences: {}", path.display()))?
+    } else {
+        String::new()
+    };
+    Ok(effective(&content, manifest))
+}
+
+fn effective(content: &str, manifest: &Manifest) -> BTreeSet<String> {
+    let mut disabled = parse(content);
+    let opted_in = parse_opted_in(content);
+    for component in manifest.components() {
+        if component.opt_in && !opted_in.contains(&component.id) {
+            disabled.insert(component.id.clone());
+        }
+    }
+    disabled
+}
+
+/// Disabled component ids: one per line. Comments and the `+id` lines that
+/// turn opt-in components on are skipped.
 pub fn parse(content: &str) -> BTreeSet<String> {
     content
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('+'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Opt-in components the user turned on, written as `+id`.
+pub fn parse_opted_in(content: &str) -> BTreeSet<String> {
+    content
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| line.strip_prefix('+'))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
         .map(str::to_string)
         .collect()
 }
@@ -61,10 +98,22 @@ pub fn save(path: &Path, disabled: &BTreeSet<String>, manifest: &Manifest) -> Re
     fs::create_dir_all(parent).with_context(|| format!("could not create {}", parent.display()))?;
 
     let mut body = String::from("# Mixtap3 preferences v1\n");
-    body.push_str("# One disabled component id per line.\n\n");
+    body.push_str("# One disabled component id per line.\n");
+    body.push_str("# Opt-in components are off unless listed as +id.\n\n");
     for id in disabled {
+        // An opt-in component is off by default, so it needs no line.
+        if manifest.get(id).is_some_and(|component| component.opt_in) {
+            continue;
+        }
         body.push_str(id);
         body.push('\n');
+    }
+    for component in manifest.components() {
+        if component.opt_in && !disabled.contains(&component.id) {
+            body.push('+');
+            body.push_str(&component.id);
+            body.push('\n');
+        }
     }
 
     let file_name = path
@@ -105,6 +154,7 @@ mod tests {
 id\tlabel\tcategory\tcore\tpaths\tpackages\ttheme\tfont\treload\tdescription
 quickshell\tQuickshell shell\tcore\t1\tconfig/quickshell\tquickshell\t\t\t\tCore shell
 kitty\tKitty terminal\tterminal\t0\tconfig/kitty\tkitty\tkitty\tkitty\t\tTerminal
+opencode\tOpenCode\tai\topt\t\topencode\t\t\t\tAI coding agent
 ";
 
     fn manifest() -> Manifest {
@@ -130,7 +180,30 @@ kitty\tKitty terminal\tterminal\t0\tconfig/kitty\tkitty\tkitty\tkitty\t\tTermina
 
         let content = fs::read_to_string(&path).expect("read");
         assert!(content.starts_with("# Mixtap3 preferences v1\n"));
-        assert!(content.ends_with("\nkitty\n"));
+        assert!(content.ends_with("\nkitty\n+opencode\n"));
+        assert_eq!(load_with(&path, &manifest()).expect("load"), disabled);
+    }
+
+    #[test]
+    fn opt_in_components_stay_off_until_chosen() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("preferences.conf");
+
+        // No file yet: only the opt-in component is off.
+        let defaults = load_with(&path, &manifest()).expect("load");
+        assert_eq!(defaults.into_iter().collect::<Vec<_>>(), vec!["opencode"]);
+
+        // Choosing it off writes no line, and it stays off.
+        let disabled: BTreeSet<String> = ["opencode".to_string()].into_iter().collect();
+        save(&path, &disabled, &manifest()).expect("save");
+        let content = fs::read_to_string(&path).expect("read");
+        assert!(!content.contains("opencode"));
+        assert_eq!(load_with(&path, &manifest()).expect("load"), disabled);
+
+        // The +id line is not read as a disabled id by older parsers' logic.
+        assert!(parse("+opencode\nkitty\n").contains("kitty"));
+        assert!(!parse("+opencode\n").contains("+opencode"));
+        assert!(parse_opted_in("+opencode\n").contains("opencode"));
     }
 
     #[test]

@@ -131,6 +131,29 @@ component_core() {
   [[ "$(component_field "$1" 4)" == "1" ]]
 }
 
+# Opt-in components ("opt" in the core column) stay off until the preferences
+# file turns them on with a "+id" line.
+component_optin() {
+  [[ "$(component_field "$1" 4)" == "opt" ]]
+}
+
+prefs_opted_in() {
+  [[ -f "$PREFS_FILE" ]] || return 1
+  awk -v id="+$1" '
+    { gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+    $0 == id { found = 1; exit }
+    END { exit !found }
+  ' "$PREFS_FILE"
+}
+
+prefs_opted_in_lines() {
+  [[ -f "$PREFS_FILE" ]] || return 0
+  awk '
+    { gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+    /^\+/ { print }
+  ' "$PREFS_FILE"
+}
+
 prefs_contains() {
   [[ -f "$PREFS_FILE" ]] || return 1
   awk -v id="$1" '
@@ -144,7 +167,7 @@ prefs_disabled_ids() {
   [[ -f "$PREFS_FILE" ]] || return 0
   awk '
     { gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
-    $0 != "" && $0 !~ /^#/ { print }
+    $0 != "" && $0 !~ /^[#+]/ { print }
   ' "$PREFS_FILE"
 }
 
@@ -159,9 +182,24 @@ prefs_known_disabled() {
   done < <(prefs_disabled_ids)
 }
 
+PREFS_NEW_OPTIN=()
+
 prefs_write() {
-  local -a ids=("$@")
-  local tmp
+  local -a ids=("$@") opted=()
+  local tmp line id keep
+  # Keep the opt-in choices made by the CLI, except for ids now disabled.
+  while IFS= read -r line; do
+    keep=1
+    for id in "${ids[@]}"; do
+      [[ "+$id" == "$line" ]] && keep=0
+    done
+    ((keep)) && opted+=("$line")
+  done < <(prefs_opted_in_lines)
+  # Opt-in components turned on by --include, --only or the selector.
+  for id in "${PREFS_NEW_OPTIN[@]}"; do
+    opted+=("+$id")
+  done
+  PREFS_NEW_OPTIN=()
   # Callers that run in dry-run mode point PREFS_FILE at a temporary copy, so
   # this function always writes and the simulated selection stays consistent.
   mkdir -p "$(dirname "$PREFS_FILE")"
@@ -171,6 +209,9 @@ prefs_write() {
     printf '# One disabled component id per line.\n\n'
     if ((${#ids[@]})); then
       printf '%s\n' "${ids[@]}" | LC_ALL=C sort -u
+    fi
+    if ((${#opted[@]})); then
+      printf '%s\n' "${opted[@]}" | LC_ALL=C sort -u
     fi
   } >"$tmp"
   mv "$tmp" "$PREFS_FILE"
@@ -185,6 +226,11 @@ prefs_add() {
 prefs_remove() {
   local -a current=() keep=()
   local id remove found
+  for id in "$@"; do
+    if component_optin "$id"; then
+      PREFS_NEW_OPTIN+=("$id")
+    fi
+  done
   mapfile -t current < <(prefs_known_disabled)
   for id in "${current[@]}"; do
     found=0
@@ -217,6 +263,8 @@ prefs_set_only() {
     done
     if (( ! found )); then
       disabled+=("$id")
+    elif component_optin "$id"; then
+      PREFS_NEW_OPTIN+=("$id")
     fi
   done < <(component_ids)
   prefs_write "${disabled[@]}"
@@ -231,6 +279,9 @@ component_enabled() {
     return 0
   fi
   if prefs_contains "$id"; then
+    return 1
+  fi
+  if component_optin "$id" && ! prefs_opted_in "$id"; then
     return 1
   fi
   return 0
@@ -394,7 +445,7 @@ components_list() {
     if [[ "$core" == "1" ]]; then
       status="core"
       core_label="yes"
-    elif prefs_contains "$id"; then
+    elif prefs_contains "$id" || { [[ "$core" == "opt" ]] && ! prefs_opted_in "$id"; }; then
       status="disabled"
       core_label="no"
     else
@@ -432,6 +483,8 @@ components_category_label() {
     terminal) printf 'Terminal' ;;
     desktop) printf 'Desktop' ;;
     apps) printf 'Applications' ;;
+    browser) printf 'Browser' ;;
+    ai) printf 'AI agents' ;;
     system) printf 'System' ;;
     *) printf '%s' "$1" ;;
   esac

@@ -20,6 +20,8 @@ selector_category_label() {
     terminal) printf 'Terminal' ;;
     desktop) printf 'Desktop' ;;
     apps) printf 'Applications' ;;
+    browser) printf 'Browser' ;;
+    ai) printf 'AI agents' ;;
     system) printf 'System' ;;
     *) printf '%s' "$1" ;;
   esac

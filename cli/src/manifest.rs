@@ -17,6 +17,9 @@ pub const COLUMNS: [&str; 10] = [
     "description",
 ];
 
+/// Value of the `core` column for components that are off by default.
+pub const OPT_IN: &str = "opt";
+
 /// Human-readable name for a manifest category.
 pub fn category_label(category: &str) -> &str {
     match category {
@@ -24,6 +27,8 @@ pub fn category_label(category: &str) -> &str {
         "terminal" => "Terminal",
         "desktop" => "Desktop",
         "apps" => "Applications",
+        "browser" => "Browser",
+        "ai" => "AI agents",
         "system" => "System",
         other => other,
     }
@@ -35,6 +40,10 @@ pub struct Component {
     pub label: String,
     pub category: String,
     pub core: bool,
+    /// Optional component that stays off until the user picks it. The
+    /// manifest marks it with `opt` in the `core` column; older parsers read
+    /// that as a plain optional component.
+    pub opt_in: bool,
     pub paths: Vec<String>,
     pub packages: Vec<String>,
     pub theme: Vec<String>,
@@ -106,6 +115,7 @@ impl Manifest {
                 label: non_empty(fields[1]).unwrap_or_else(|| id.to_string()),
                 category: non_empty(fields[2]).unwrap_or_else(|| "misc".to_string()),
                 core: fields[3].trim() == "1",
+                opt_in: fields[3].trim() == OPT_IN,
                 paths: split_list(fields[4]),
                 packages: split_list(fields[5]),
                 theme: split_list(fields[6]),
@@ -143,6 +153,16 @@ impl Manifest {
     pub fn is_enabled(&self, id: &str, disabled: &BTreeSet<String>) -> Option<bool> {
         self.get(id)
             .map(|component| component.core || !disabled.contains(id))
+    }
+
+    /// The selection used before the user has chosen anything: every opt-in
+    /// component is off, everything else is on.
+    pub fn default_disabled(&self) -> BTreeSet<String> {
+        self.components
+            .iter()
+            .filter(|component| component.opt_in)
+            .map(|component| component.id.clone())
+            .collect()
     }
 
     pub fn disabled_packages(&self, disabled: &BTreeSet<String>) -> BTreeSet<String> {
@@ -325,12 +345,13 @@ mod tests {
 id\tlabel\tcategory\tcore\tpaths\tpackages\ttheme\tfont\treload\tdescription
 quickshell\tQuickshell shell\tcore\t1\tconfig/quickshell\tquickshell\t\t\t\tCore shell
 kitty\tKitty terminal\tterminal\t0\tconfig/kitty\tkitty\tkitty\tkitty\tkillall -USR1 kitty\tTerminal and colors
+opencode\tOpenCode\tai\topt\t\topencode\t\t\t\tAI coding agent
 ";
 
     #[test]
     fn parses_components_and_lists() {
         let manifest = Manifest::parse(SAMPLE).expect("manifest");
-        assert_eq!(manifest.len(), 2);
+        assert_eq!(manifest.len(), 3);
 
         let quickshell = manifest.get("quickshell").expect("quickshell");
         assert!(quickshell.core);
@@ -342,6 +363,17 @@ kitty\tKitty terminal\tterminal\t0\tconfig/kitty\tkitty\tkitty\tkitty\tkillall -
         assert_eq!(kitty.theme, vec!["kitty"]);
         assert_eq!(kitty.font, vec!["kitty"]);
         assert_eq!(kitty.reload, "killall -USR1 kitty");
+    }
+
+    #[test]
+    fn opt_in_components_are_off_by_default() {
+        let manifest = Manifest::parse(SAMPLE).expect("manifest");
+        let opencode = manifest.get("opencode").expect("opencode");
+        assert!(opencode.opt_in);
+        assert!(!opencode.core);
+        assert!(!manifest.get("kitty").expect("kitty").opt_in);
+        let defaults = manifest.default_disabled();
+        assert_eq!(defaults.into_iter().collect::<Vec<_>>(), vec!["opencode"]);
     }
 
     #[test]
