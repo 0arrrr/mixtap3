@@ -23,6 +23,7 @@ DEFAULT_MANIFEST = Path(__file__).resolve().parent.parent / "components.tsv"
 PREFS_ENV = "MIXTAP3_PREFS"
 MANIFEST_ENV = "MIXTAP3_MANIFEST"
 CORE_CATEGORY = "core"
+OPT_IN = "opt"
 MANIFEST_COLUMNS = (
     "id",
     "label",
@@ -53,6 +54,9 @@ class Component:
     font: tuple[str, ...]
     reload: str
     description: str
+    # Opt-in components ("opt" in the core column) stay off until the
+    # preferences file turns them on with a "+id" line.
+    opt_in: bool = False
 
 
 def manifest_path() -> Path:
@@ -112,6 +116,7 @@ def load_manifest(path: Path | str | None = None) -> dict[str, Component]:
                 label=(row.get("label") or component_id).strip(),
                 category=(row.get("category") or "misc").strip(),
                 core=(row.get("core") or "").strip() == "1",
+                opt_in=(row.get("core") or "").strip() == OPT_IN,
                 paths=_split(row.get("paths")),
                 packages=_split(row.get("packages")),
                 theme=_split(row.get("theme")),
@@ -133,8 +138,33 @@ def load_disabled(path: Path | str | None = None) -> set[str]:
     disabled: set[str] = set()
     for line in prefs_file.read_text(encoding="utf-8").splitlines():
         value = line.strip()
-        if value and not value.startswith("#"):
+        if value and not value.startswith(("#", "+")):
             disabled.add(value)
+    return disabled
+
+
+def load_opted_in(path: Path | str | None = None) -> set[str]:
+    """Opt-in components turned on with a "+id" line."""
+    prefs_file = Path(path) if path else preferences_path()
+    if not prefs_file.is_file():
+        return set()
+    opted: set[str] = set()
+    for line in prefs_file.read_text(encoding="utf-8").splitlines():
+        value = line.strip()
+        if value.startswith("+") and value[1:].strip():
+            opted.add(value[1:].strip())
+    return opted
+
+
+def effective_disabled(
+    components: dict[str, Component], path: Path | str | None = None
+) -> set[str]:
+    """Disabled ids plus every opt-in component that was not turned on."""
+    disabled = load_disabled(path)
+    opted = load_opted_in(path)
+    for component in components.values():
+        if component.opt_in and component.id not in opted:
+            disabled.add(component.id)
     return disabled
 
 
@@ -150,16 +180,34 @@ def enabled(
     if component.core:
         return True
     if disabled is None:
-        disabled = load_disabled()
+        disabled = effective_disabled(components)
     return component_id not in disabled
 
 
 def write_disabled(
-    component_ids: set[str] | list[str], path: Path | str | None = None
+    component_ids: set[str] | list[str],
+    path: Path | str | None = None,
+    opted_in: set[str] | None = None,
 ) -> Path:
     prefs_file = Path(path) if path else preferences_path()
     components = load_manifest()
     requested = set(component_ids)
+    if opted_in is None:
+        opted_in = load_opted_in(prefs_file)
+    opted_in = {
+        component_id
+        for component_id in opted_in
+        if component_id in components
+        and components[component_id].opt_in
+        and component_id not in requested
+    }
+    # Opt-in components are off without a line, so they are never listed as
+    # disabled ids.
+    requested_lines = {
+        component_id
+        for component_id in requested
+        if component_id not in components or not components[component_id].opt_in
+    }
 
     unknown = sorted(requested - set(components))
     if unknown:
@@ -177,9 +225,11 @@ def write_disabled(
     body = [
         "# Mixtap3 preferences v1",
         "# One disabled component id per line.",
+        "# Opt-in components are off unless listed as +id.",
         "",
     ]
-    body.extend(sorted(requested))
+    body.extend(sorted(requested_lines))
+    body.extend(f"+{component_id}" for component_id in sorted(opted_in))
     tmp = prefs_file.with_suffix(prefs_file.suffix + ".tmp")
     tmp.write_text("\n".join(body) + "\n", encoding="utf-8")
     tmp.replace(prefs_file)
@@ -398,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         components = load_manifest()
-        disabled = load_disabled()
+        disabled = effective_disabled(components)
 
         if args.command == "list":
             _print_list(components, disabled)
@@ -439,10 +489,12 @@ def main(argv: list[str] | None = None) -> int:
                 if component_id in components
                 and not components[component_id].core
             }
+            opted = load_opted_in()
+            requested = set(args.ids)
             if args.command == "enable":
-                write_disabled(known_disabled - set(args.ids))
+                write_disabled(known_disabled - requested, opted_in=opted | requested)
             else:
-                write_disabled(known_disabled | set(args.ids))
+                write_disabled(known_disabled | requested, opted_in=opted - requested)
             return 0
 
         parser.error(f"unknown command: {args.command}")

@@ -4,3 +4,6 @@ quickshell
 tela-circle-icon-theme-dracula-git
 xxhash
 otf-geist
+zen-browser-bin
+claude-code
+claude-desktop

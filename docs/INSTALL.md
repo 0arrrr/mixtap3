@@ -30,6 +30,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/boot
 
 The bootstrap script:
 
+0. asks whether to do a clean install of the operating system first (see
+   [Clean install from the live ISO](#clean-install-from-the-live-iso));
 1. installs `git`, `base-devel` and Rust when they are missing;
 2. clones Mixtap3 into `~/.mixtap3` (or updates an existing clone);
 3. builds the CLI and installs it in `~/.local/bin/mixtap3`;
@@ -64,6 +66,41 @@ MIXTAP3_REF=v2.3.0 bash /tmp/mixtap3-bootstrap.sh
 Useful overrides: `MIXTAP3_DIR` (clone directory), `MIXTAP3_BIN_DIR` (CLI
 destination), `MIXTAP3_REPO_URL` (remote) and `MIXTAP3_REF` (branch or tag).
 See [ADVANCED.md](ADVANCED.md#bootstrap-environment-variables).
+
+### Clean install from the live ISO
+
+Boot the CachyOS live ISO, connect to the network and run the one-command
+install. The bootstrap detects the live ISO and asks:
+
+1. **Do a clean install of the operating system (CachyOS) first?** It
+   downloads the OS install script from `MIXTAP3_OS_SCRIPT_URL` (a gist page
+   URL works; it is asked for when not set), shows its SHA-256, asks for
+   confirmation and runs it. The script decides the disk, partitions and user.
+2. **Install Mixtap3 into the new system now, without rebooting?** The new
+   system must be mounted at `/mnt` (`MIXTAP3_TARGET_ROOT`); when the OS script
+   unmounted it, the bootstrap asks for the root partition and mounts it with
+   the system's own fstab (btrfs subvolumes included). Mixtap3 is cloned into
+   the new user's home and installed from inside `arch-chroot` as that user.
+   A temporary sudoers rule lets it install packages without the new password
+   and is removed when it finishes. Services, SDDM included, are enabled for
+   the first boot.
+3. **Reboot now?**
+
+```bash
+# Non-interactive choices
+MIXTAP3_OS_SCRIPT_URL=https://gist.github.com/<user>/<id> \
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/bootstrap.sh)" -- --os-install
+```
+
+Pass `--no-os-install` (or `MIXTAP3_OS_INSTALL=0`) to never be asked.
+
+### What you see during the install
+
+Once the questions are answered, the screen shows only the Mixtap3 logo
+filling with colour, the current step and what is happening. Every command's
+output goes to `~/.local/state/mixtap3/install.log`, warnings to
+`~/install_errors.log`, and the summary at the end points to both when
+something went wrong. Set `MIXTAP3_VERBOSE=1` to watch every command instead.
 
 ### From git
 

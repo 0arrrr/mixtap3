@@ -21,7 +21,7 @@ class ManifestTests(unittest.TestCase):
         self.manifest = components.load_manifest(MANIFEST)
 
     def test_ids_are_unique(self):
-        self.assertEqual(len(self.manifest), 20)
+        self.assertEqual(len(self.manifest), 24)
 
     def test_core_components_are_expected(self):
         core = {c.id for c in self.manifest.values() if c.core}
@@ -135,6 +135,32 @@ class PreferenceTests(unittest.TestCase):
             self.manifest, repo_root=REPO_ROOT, disabled=disabled
         )
         self.assertTrue(any("does-not-exist" in warning for warning in warnings))
+
+    def test_opt_in_components_are_off_until_turned_on(self):
+        opt_in = {c.id for c in self.manifest.values() if c.opt_in}
+        self.assertEqual(
+            opt_in, {"zen-browser", "claude-code", "claude-desktop", "opencode"}
+        )
+        disabled = components.effective_disabled(self.manifest, self.prefs)
+        self.assertEqual(disabled, opt_in)
+
+        self.prefs.write_text("kitty\n+opencode\n", encoding="utf-8")
+        disabled = components.effective_disabled(self.manifest, self.prefs)
+        self.assertNotIn("opencode", disabled)
+        self.assertIn("claude-code", disabled)
+        self.assertEqual(components.load_disabled(self.prefs), {"kitty"})
+        self.assertEqual(components.load_opted_in(self.prefs), {"opencode"})
+
+    def test_write_keeps_opt_in_choices(self):
+        self.prefs.write_text("+opencode\n", encoding="utf-8")
+        components.write_disabled(["kitty"], self.prefs)
+        content = self.prefs.read_text(encoding="utf-8")
+        self.assertIn("\nkitty\n", content)
+        self.assertIn("\n+opencode\n", content)
+        # Disabling an opt-in component drops its line instead of listing it.
+        components.write_disabled(["kitty", "opencode"], self.prefs)
+        content = self.prefs.read_text(encoding="utf-8")
+        self.assertNotIn("opencode", content)
 
     def test_write_and_read_roundtrip(self):
         components.write_disabled(["kitty", "starship"], self.prefs)

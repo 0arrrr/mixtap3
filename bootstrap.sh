@@ -6,15 +6,25 @@
 # ~/.local/bin and starts `mixtap3 install`. It is safe to run again: an
 # existing clone is updated with `git pull --ff-only`.
 #
+# It first offers a clean install of the operating system (CachyOS): the OS
+# install script is downloaded and run, and Mixtap3 can then be installed into
+# the new system straight from the live ISO, through arch-chroot, without a
+# reboot in between.
+#
 # Usage:
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/bootstrap.sh)"
 #   bash bootstrap.sh --exclude kitty,nvim
+#   bash bootstrap.sh --os-install          # clean CachyOS install first
 #
 # Environment:
-#   MIXTAP3_DIR       Clone directory           (default: ~/.mixtap3)
-#   MIXTAP3_BIN_DIR   CLI destination           (default: ~/.local/bin)
-#   MIXTAP3_REPO_URL  Git remote                (default: GitHub)
-#   MIXTAP3_REF       Branch or tag to install  (default: trunk)
+#   MIXTAP3_DIR            Clone directory           (default: ~/.mixtap3)
+#   MIXTAP3_BIN_DIR        CLI destination           (default: ~/.local/bin)
+#   MIXTAP3_REPO_URL       Git remote                (default: GitHub)
+#   MIXTAP3_REF            Branch or tag to install  (default: trunk)
+#   MIXTAP3_OS_INSTALL     1 = clean OS install first, 0 = never ask
+#   MIXTAP3_OS_SCRIPT_URL  OS install script (a gist URL or raw URL)
+#   MIXTAP3_TARGET_ROOT    Where the new system is mounted (default: /mnt)
+#   MIXTAP3_TARGET_USER    User of the new system to install Mixtap3 for
 
 set -euo pipefail
 
@@ -23,6 +33,12 @@ REF="${MIXTAP3_REF:-trunk}"
 REPO_DIR="${MIXTAP3_DIR:-$HOME/.mixtap3}"
 BIN_DIR="${MIXTAP3_BIN_DIR:-$HOME/.local/bin}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mixtap3"
+
+# The CachyOS install script offered before Mixtap3. A gist page URL works too:
+# it is turned into the raw URL of the gist's first file.
+DEFAULT_OS_SCRIPT_URL=""
+OS_SCRIPT_URL="${MIXTAP3_OS_SCRIPT_URL:-$DEFAULT_OS_SCRIPT_URL}"
+TARGET_ROOT="${MIXTAP3_TARGET_ROOT:-/mnt}"
 
 info() { printf '[bootstrap] %s\n' "$*"; }
 warn() { printf '[bootstrap] warning: %s\n' "$*" >&2; }
@@ -33,33 +49,276 @@ die() {
 
 usage() {
   cat <<'EOF'
-Usage: bash bootstrap.sh [mixtap3 install options]
+Usage: bash bootstrap.sh [--os-install | --no-os-install] [mixtap3 install options]
 
-Clones Mixtap3 into ~/.mixtap3, builds the CLI into ~/.local/bin and runs
-`mixtap3 install` with the remaining arguments.
+Optionally installs CachyOS from scratch first. Then clones Mixtap3 into
+~/.mixtap3, builds the CLI into ~/.local/bin and runs `mixtap3 install` with
+the remaining arguments.
+
+Options:
+  --os-install     Install the operating system (CachyOS) from scratch first
+  --no-os-install  Do not ask about the operating system install
 
 Environment:
-  MIXTAP3_DIR       Clone directory           (default: ~/.mixtap3)
-  MIXTAP3_BIN_DIR   CLI destination           (default: ~/.local/bin)
-  MIXTAP3_REPO_URL  Git remote                (default: GitHub)
-  MIXTAP3_REF       Branch or tag to install  (default: trunk)
+  MIXTAP3_DIR            Clone directory           (default: ~/.mixtap3)
+  MIXTAP3_BIN_DIR        CLI destination           (default: ~/.local/bin)
+  MIXTAP3_REPO_URL       Git remote                (default: GitHub)
+  MIXTAP3_REF            Branch or tag to install  (default: trunk)
+  MIXTAP3_OS_INSTALL     1 = clean OS install first, 0 = never ask
+  MIXTAP3_OS_SCRIPT_URL  OS install script (a gist URL or raw URL)
+  MIXTAP3_TARGET_ROOT    Where the new system is mounted (default: /mnt)
+  MIXTAP3_TARGET_USER    User of the new system to install Mixtap3 for
 
 Examples:
   bash bootstrap.sh --exclude kitty,nvim
+  bash bootstrap.sh --os-install
   MIXTAP3_REF=v2.3.0 bash bootstrap.sh
 EOF
 }
 
-case "${1:-}" in
-  -h | --help)
-    usage
-    exit 0
-    ;;
-esac
+# ── questions ────────────────────────────────────────────────────────────────
+# The questions read the terminal even when the script itself comes from a
+# pipe (bash -c "$(curl ...)").
+have_tty() { { : </dev/tty; } 2>/dev/null; }
 
-[ "$(id -u)" -eq 0 ] && die "run the bootstrap as your normal user, not as root"
+# ask "question" y|n -> 0 for yes. Without a terminal the default is used.
+ask() {
+  local prompt="$1" default="$2" hint reply
+  if [ "$default" = y ]; then hint="[Y/n]"; else hint="[y/N]"; fi
+  if ! have_tty; then
+    [ "$default" = y ]
+    return
+  fi
+  printf '\033[1m%s\033[0m %s ' "$prompt" "$hint" >/dev/tty
+  IFS= read -r reply </dev/tty || reply=""
+  case "${reply,,}" in
+    y | yes | s | si | sí) return 0 ;;
+    n | no) return 1 ;;
+    *) [ "$default" = y ] ;;
+  esac
+}
+
+ask_value() {
+  local prompt="$1" reply
+  have_tty || return 1
+  printf '\033[1m%s\033[0m ' "$prompt" >/dev/tty
+  IFS= read -r reply </dev/tty || return 1
+  printf '%s' "$reply"
+}
+
+# ── operating system install (CachyOS) ───────────────────────────────────────
+is_live_iso() {
+  [ -d /run/archiso ] && return 0
+  grep -qE 'archisobasedir|archisolabel|cachyos' /proc/cmdline 2>/dev/null && return 0
+  [ "$(id -un)" = liveuser ] && return 0
+  return 1
+}
+
+as_root() {
+  if [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  else
+    sudo "$@"
+  fi
+}
+
+# gist.github.com/<user>/<id> -> gist.githubusercontent.com/<user>/<id>/raw
+raw_script_url() {
+  local url="${1%/}"
+  case "$url" in
+    https://gist.github.com/*/*)
+      url="${url%%#*}"
+      printf 'https://gist.githubusercontent.com/%s/raw\n' "${url#https://gist.github.com/}"
+      ;;
+    *) printf '%s\n' "$url" ;;
+  esac
+}
+
+run_os_install() {
+  local url script dir
+  command -v curl >/dev/null 2>&1 || die "curl is needed to download the OS install script"
+  url="$OS_SCRIPT_URL"
+  if [ -z "$url" ]; then
+    url="$(ask_value "URL of the CachyOS install script (gist or raw URL):")" || true
+  fi
+  [ -n "$url" ] || die "no OS install script URL; set MIXTAP3_OS_SCRIPT_URL"
+  url="$(raw_script_url "$url")"
+
+  dir="$(mktemp -d /tmp/mixtap3-os.XXXXXX)"
+  script="$dir/install-os.sh"
+  info "Downloading the OS install script from $url..."
+  curl -fsSL --retry 3 -o "$script" "$url" || die "could not download $url"
+  bash -n "$script" || die "the downloaded OS install script is not a valid bash script"
+  info "Script SHA-256: $(sha256sum "$script" | cut -d' ' -f1)"
+  ask "Run the CachyOS install script now? It can erase the disk you choose in it." y ||
+    die "OS install cancelled"
+
+  info "Starting the CachyOS install script..."
+  if have_tty; then
+    as_root bash "$script" </dev/tty || die "the OS install script failed"
+  else
+    as_root bash "$script" || die "the OS install script failed"
+  fi
+  rm -rf "$dir"
+  info "Operating system installed."
+}
+
+target_ready() {
+  [ -x "$TARGET_ROOT/usr/bin/pacman" ] && [ -f "$TARGET_ROOT/etc/os-release" ]
+}
+
+# Mount the new system when the OS script left it unmounted: its root
+# partition, then everything in its fstab (btrfs subvolumes, /home, /boot...).
+mount_target() {
+  local device fstype
+  target_ready && return 0
+  info "The new system is not mounted at $TARGET_ROOT."
+  have_tty && lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS >/dev/tty 2>/dev/null
+  device="$(ask_value "Root partition of the new system (for example /dev/nvme0n1p2):")" ||
+    return 1
+  if [ ! -b "$device" ]; then
+    warn "$device is not a block device"
+    return 1
+  fi
+  as_root mkdir -p "$TARGET_ROOT"
+  fstype="$(lsblk -no FSTYPE "$device" 2>/dev/null | head -n1)"
+  if [ "$fstype" = btrfs ]; then
+    as_root mount -o subvol=@ "$device" "$TARGET_ROOT" 2>/dev/null ||
+      as_root mount "$device" "$TARGET_ROOT" || return 1
+  else
+    as_root mount "$device" "$TARGET_ROOT" || return 1
+  fi
+  if [ -f "$TARGET_ROOT/etc/fstab" ]; then
+    as_root mount --all --fstab "$TARGET_ROOT/etc/fstab" --target-prefix "$TARGET_ROOT" ||
+      warn "some filesystems of the new system could not be mounted"
+  fi
+  target_ready
+}
+
+target_user() {
+  local -a users
+  if [ -n "${MIXTAP3_TARGET_USER:-}" ]; then
+    printf '%s\n' "$MIXTAP3_TARGET_USER"
+    return 0
+  fi
+  mapfile -t users < <(awk -F: '$3 >= 1000 && $3 < 60000 && $6 ~ /^\/home\// { print $1 }' \
+    "$TARGET_ROOT/etc/passwd")
+  case "${#users[@]}" in
+    0) return 1 ;;
+    1) printf '%s\n' "${users[0]}" ;;
+    *)
+      have_tty && printf 'Users in the new system: %s\n' "${users[*]}" >/dev/tty
+      ask_value "Install Mixtap3 for which user?"
+      ;;
+  esac
+}
+
+# Install Mixtap3 into the freshly installed system from the live ISO. The
+# repository is cloned into the new user's home and this bootstrap runs again
+# inside arch-chroot as that user. A temporary sudoers rule lets it install
+# packages without the new password; it is removed when the chroot ends.
+install_into_target() {
+  local user uid gid home rule clone
+  mount_target || die "the new system is not mounted; reboot into it and run the bootstrap there"
+  user="$(target_user)" || die "no regular user found in the new system"
+  [ -n "$user" ] || die "no user selected"
+  uid="$(awk -F: -v u="$user" '$1 == u { print $3 }' "$TARGET_ROOT/etc/passwd")"
+  gid="$(awk -F: -v u="$user" '$1 == u { print $4 }' "$TARGET_ROOT/etc/passwd")"
+  home="$(awk -F: -v u="$user" '$1 == u { print $6 }' "$TARGET_ROOT/etc/passwd")"
+  [ -n "$uid" ] && [ -n "$home" ] || die "user $user does not exist in the new system"
+
+  command -v arch-chroot >/dev/null 2>&1 ||
+    as_root pacman -Sy --needed --noconfirm arch-install-scripts ||
+    die "arch-chroot is not available"
+  command -v git >/dev/null 2>&1 ||
+    as_root pacman -Sy --needed --noconfirm git ||
+    die "git is not available"
+
+  clone="$TARGET_ROOT$home/.mixtap3"
+  if [ ! -d "$clone/.git" ]; then
+    info "Cloning Mixtap3 ($REF) into $home/.mixtap3 of the new system..."
+    as_root git clone --depth 1 --branch "$REF" --single-branch "$REPO_URL" "$clone" ||
+      die "could not clone $REPO_URL"
+  fi
+  as_root chown -R "$uid:$gid" "$clone"
+
+  rule="$TARGET_ROOT/etc/sudoers.d/99-mixtap3-install"
+  printf '%s ALL=(ALL:ALL) NOPASSWD: ALL\n' "$user" | as_root tee "$rule" >/dev/null
+  as_root chmod 0440 "$rule"
+  # The rule must never outlive the installation, even when it fails.
+  # shellcheck disable=SC2064
+  trap "as_root rm -f '$rule'" EXIT
+
+  info "Installing Mixtap3 for $user inside the new system (arch-chroot)..."
+  local tty_in=/dev/null
+  have_tty && tty_in=/dev/tty
+  as_root arch-chroot "$TARGET_ROOT" runuser -u "$user" -- env -i \
+    HOME="$home" USER="$user" LOGNAME="$user" SHELL=/bin/bash \
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/bin" \
+    TERM="${TERM:-linux}" COLORTERM="${COLORTERM:-}" LANG="${LANG:-C.UTF-8}" \
+    MIXTAP3_CHROOT=1 MIXTAP3_REF="$REF" MIXTAP3_REPO_URL="$REPO_URL" \
+    bash "$home/.mixtap3/bootstrap.sh" --no-os-install "$@" <"$tty_in" ||
+    warn "the Mixtap3 installation inside the new system reported an error"
+
+  as_root rm -f "$rule"
+  trap - EXIT
+  info "Mixtap3 is installed in the new system."
+}
+
+os_install_flow() {
+  run_os_install
+  if ask "Install Mixtap3 into the new system now, straight from the ISO, without rebooting?" y; then
+    install_into_target "$@"
+  else
+    info "After rebooting into the new system, run the Mixtap3 bootstrap again."
+  fi
+  sync
+  if ask "Reboot now?" y; then
+    as_root reboot
+  fi
+  exit 0
+}
+
+# ── arguments ────────────────────────────────────────────────────────────────
+os_install="${MIXTAP3_OS_INSTALL:-}"
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --os-install) os_install=1 ;;
+    --no-os-install) os_install=0 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+
 command -v pacman >/dev/null 2>&1 ||
   die "Mixtap3 only supports Arch Linux and Arch-based distributions (pacman not found)"
+
+# Inside the chroot of a new system the OS is already installed.
+if [ -n "${MIXTAP3_CHROOT:-}" ]; then
+  os_install=0
+fi
+
+if [ -z "$os_install" ] && have_tty; then
+  if is_live_iso; then
+    printf '\nLive ISO detected.\n' >/dev/tty
+    if ask "Do a clean install of the operating system (CachyOS) before Mixtap3?" y; then
+      os_install=1
+    fi
+  elif ask "Do a clean install of the operating system (CachyOS) first? (only from the live ISO)" n; then
+    os_install=1
+  fi
+fi
+
+if [ "${os_install:-0}" = 1 ]; then
+  os_install_flow "$@"
+fi
+
+[ "$(id -u)" -eq 0 ] && die "run the bootstrap as your normal user, not as root"
 
 # Prefer a rustup toolchain when it is installed but not in PATH.
 if [ -d "$HOME/.cargo/bin" ]; then

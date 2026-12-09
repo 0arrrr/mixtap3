@@ -175,12 +175,18 @@ CLI before running `mixtap3 install`. These variables override its defaults:
 | `MIXTAP3_BIN_DIR` | CLI destination. Default: `~/.local/bin`. |
 | `MIXTAP3_REPO_URL` | Git remote. Default: the GitHub repository. |
 | `MIXTAP3_REF` | Branch or tag to install. Default: `trunk`. |
+| `MIXTAP3_OS_INSTALL` | `1` runs the clean OS (CachyOS) install first, `0` never asks. Same as `--os-install` / `--no-os-install`. |
+| `MIXTAP3_OS_SCRIPT_URL` | The OS install script: a gist page URL or a raw URL. Asked for when empty. |
+| `MIXTAP3_TARGET_ROOT` | Where the new system is mounted after the OS install. Default: `/mnt`. |
+| `MIXTAP3_TARGET_USER` | User of the new system to install Mixtap3 for. Default: the only regular user, or asked. |
 
 These variables apply to `mixtap3 install` and `install.sh` themselves:
 
 | Variable | Effect |
 | --- | --- |
-| `MIXTAP3_PLAIN` | Set to any value to turn off the animated logo during `mixtap3 install` and keep the plain log. |
+| `MIXTAP3_PLAIN` | Set to any value to turn off the logo screen during `mixtap3 install` and `update` and keep the plain log. |
+| `MIXTAP3_VERBOSE` | Set to `1` to show every command's output instead of the logo screen. |
+| `MIXTAP3_CHROOT` | Set by the bootstrap when installing into a new system from the live ISO: services are enabled for the first boot instead of started. |
 | `MIXTAP3_NO_WALLPAPERS` | Set to `1` to skip preloading `~/Pictures/Wallpapers`. |
 | `MIXTAP3_WALLPAPERS_URL` | Base URL holding `wallpapers.tar.gz` and `SHA256SUMS`. Default: the latest `ilyamiro/shell-wallpapers` release. |
 

@@ -96,6 +96,31 @@ MIXTAP3_REF=v2.3.0 bash /tmp/mixtap3-bootstrap.sh
 override the clone directory, the CLI destination, the remote and the branch or
 tag. See [docs/ADVANCED.md](docs/ADVANCED.md#bootstrap-environment-variables).
 
+### Clean install from the CachyOS live ISO
+
+Run the same command from the live ISO. The bootstrap first asks whether to do
+a clean install of the operating system: it downloads and runs the CachyOS
+install script (`MIXTAP3_OS_SCRIPT_URL`, or `--os-install` to skip the
+question). When it finishes, it offers to install Mixtap3 into the new system
+right away, from the ISO through `arch-chroot`, so the first boot already lands
+on the Mixtap3 login screen. See [docs/INSTALL.md](docs/INSTALL.md#clean-install-from-the-live-iso).
+
+### What the installer sets up
+
+- A random wallpaper from `~/Pictures/Wallpapers` and its colour scheme, so
+  the first login is already themed.
+- SDDM enabled as the login manager (when the SDDM component is selected).
+- Optional sections in the selector: **Browser** (Zen Browser) and **AI agents**
+  (Claude Code, Claude Desktop, OpenCode). They are off until you pick them.
+  Picking an agent also installs [Engram](https://github.com/Gentleman-Programming/engram)
+  memory, connects its MCP server, and deploys the Mixtap3 agents and skills:
+  Opus orchestrates, Sonnet writes code and Haiku runs the simple tasks.
+  See [docs/AI.md](docs/AI.md).
+
+While it works, the installer shows the Mixtap3 logo filling up and keeps the
+command output in `~/.local/state/mixtap3/install.log` (`MIXTAP3_VERBOSE=1`
+shows everything instead).
+
 ### From a package
 
 The packages in [`packaging/aur`](packaging/aur) install the CLI and the
@@ -276,6 +301,7 @@ copies the updated configuration, installs new dependencies, refreshes the
 | [Packaged installs](docs/AUR.md)           | Build with makepkg, update and migrate             |
 | [Advanced usage](docs/ADVANCED.md)         | Non-interactive flags, dry runs and automation     |
 | [Components](docs/COMPONENTS.md)           | Manifest format and runtime gating                 |
+| [AI agents](docs/AI.md)                    | Claude, OpenCode, Engram memory and the agent kit  |
 | [Post-installation setup](docs/SETUP.md)   | Avatar, wallpapers, monitors, OCR and DDC/CI       |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Logs, brightness, notifications and install errors |
 

@@ -40,7 +40,7 @@ fn is_enabled(component: &Component, disabled: &BTreeSet<String>) -> bool {
 fn load(root: &Path) -> Result<(Manifest, PathBuf, BTreeSet<String>)> {
     let manifest = Manifest::load(&root.join(repo::MANIFEST_REL))?;
     let path = prefs::default_path()?;
-    let mut disabled = prefs::load(&path)?;
+    let mut disabled = prefs::load_with(&path, &manifest)?;
     for warning in prefs::validate(&manifest, &disabled) {
         ui::warn(&warning);
     }
@@ -225,12 +225,13 @@ fn edit(root: &Path, args: ComponentEditArgs) -> Result<u8> {
 fn reset(root: &Path, args: ComponentResetArgs) -> Result<u8> {
     let (manifest, path, disabled) = load(root)?;
 
-    if disabled.is_empty() {
+    let defaults = manifest.default_disabled();
+    if disabled == defaults {
         ui::info("All optional components are already enabled.");
     } else {
-        prefs::save(&path, &BTreeSet::new(), &manifest)?;
+        prefs::save(&path, &defaults, &manifest)?;
         ui::ok(&format!(
-            "Enabled every optional component in {}.",
+            "Enabled every optional component in {} (opt-in components stay off).",
             path.display()
         ));
         if !args.apply {

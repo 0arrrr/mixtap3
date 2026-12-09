@@ -1,3 +1,4 @@
+mod ai;
 mod aur;
 mod cassette;
 mod cli;

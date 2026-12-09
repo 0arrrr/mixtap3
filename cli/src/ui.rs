@@ -73,6 +73,7 @@ pub fn finish(title: &str) {
 }
 
 pub fn info(message: &str) {
+    crate::cassette::activity(message);
     println!("{} {message}", cyan("[INFO]"));
 }
 
@@ -81,6 +82,7 @@ pub fn ok(message: &str) {
 }
 
 pub fn warn(message: &str) {
+    crate::cassette::warning();
     eprintln!("{} {message}", yellow("[WARN]"));
 }
 

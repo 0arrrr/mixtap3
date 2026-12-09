@@ -8,7 +8,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use crate::ai;
 use crate::aur;
+use crate::cassette::Step;
 use crate::cli::UpdateArgs;
 use crate::install::{self, Ctx};
 use crate::manifest::Manifest;
@@ -20,6 +22,40 @@ use crate::selector;
 use crate::ui;
 
 const DUNST_DBUS_SERVICE: &str = "/usr/share/dbus-1/services/org.knopwob.dunst.service";
+
+/// Sections that complete the logo during an update.
+const UPDATE_STEPS: [Step; 6] = [
+    Step {
+        title: "Backup",
+        weight: 4.0,
+        tau: 8.0,
+    },
+    Step {
+        title: "Dotfiles",
+        weight: 6.0,
+        tau: 8.0,
+    },
+    Step {
+        title: "Packages",
+        weight: 50.0,
+        tau: 180.0,
+    },
+    Step {
+        title: "Theme and desktop",
+        weight: 18.0,
+        tau: 40.0,
+    },
+    Step {
+        title: "AI agents",
+        weight: 12.0,
+        tau: 40.0,
+    },
+    Step {
+        title: "Reload",
+        weight: 10.0,
+        tau: 10.0,
+    },
+];
 
 pub fn run(root: &Path, args: UpdateArgs) -> Result<u8> {
     // SAFETY: geteuid has no preconditions and cannot fail.
@@ -51,7 +87,7 @@ pub fn run(root: &Path, args: UpdateArgs) -> Result<u8> {
 
     let (prefs_path, dry_prefs) = install::prepare_prefs(args.dry_run)?;
 
-    let mut disabled = prefs::load(&prefs_path)?;
+    let mut disabled = prefs::load_with(&prefs_path, &manifest)?;
     for warning in prefs::validate(&manifest, &disabled) {
         ctx.warn(&warning);
     }
@@ -106,7 +142,14 @@ pub fn run(root: &Path, args: UpdateArgs) -> Result<u8> {
         install::authenticate_sudo(&ctx)?;
     }
 
-    ui::section("Backup");
+    // The logo stays on screen while the steps run, like the installer.
+    let cassette = if ctx.dry_run {
+        None
+    } else {
+        crate::cassette::Cassette::start(&UPDATE_STEPS)
+    };
+
+    ctx.section("Backup");
     ctx.info(&format!(
         "Backing up the files that will be replaced to {} ...",
         ctx.backup_dir.display()
@@ -119,26 +162,30 @@ pub fn run(root: &Path, args: UpdateArgs) -> Result<u8> {
     backup_system_files(&ctx, &manifest, &disabled)?;
     ctx.ok("Backup saved.");
 
-    ui::section("Dotfiles");
+    ctx.section("Dotfiles");
     ctx.info("Copying enabled components to ~/.config and ~/ ...");
     install::copy_enabled_paths(&ctx, &manifest, &disabled)?;
     restore_zsh_history(&ctx, &manifest, &disabled)?;
     ctx.ok("Configuration updated.");
 
-    ui::section("Packages");
+    ctx.section("Packages");
     update_packages(&ctx, &manifest, &disabled, &args, &helper);
     install::configure_zsh(&ctx, &manifest, &disabled);
     install::configure_ddc(&ctx, &manifest, &disabled);
     install::configure_battery(&ctx, &manifest, &disabled, args.no_packages, &helper);
     update_node(&ctx, args.no_packages);
 
-    ui::section("Theme and desktop");
+    ctx.section("Theme and desktop");
     ensure_gtk(&ctx, &manifest, &disabled);
     update_sddm(&ctx, &manifest, &disabled)?;
     configure_dunst(&ctx, &manifest, &disabled);
     configure_services(&ctx, &manifest, &disabled);
+    install::enable_sddm(&ctx, &manifest, &disabled);
 
-    ui::section("Reload");
+    ctx.section("AI agents");
+    ai::configure(&ctx, &manifest, &disabled, &helper, args.no_packages);
+
+    ctx.section("Reload");
     reapply_theme(&ctx);
     install::run_reloads(&ctx, &manifest, &disabled);
 
@@ -155,6 +202,10 @@ pub fn run(root: &Path, args: UpdateArgs) -> Result<u8> {
     }
 
     reload_desktop(&ctx);
+
+    if let Some(cassette) = cassette {
+        cassette.finish();
+    }
 
     ui::finish("Update complete");
     ui::ok(&format!("Backup saved at: {}", ctx.backup_dir.display()));
@@ -451,6 +502,7 @@ fn configure_dunst(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) 
             .status()
             .map(|status| status.success())
             .unwrap_or(false)
+            || install::mask_user_unit(ctx, "dunst.service")
         {
             ctx.ok("dunst.service masked.");
         } else {

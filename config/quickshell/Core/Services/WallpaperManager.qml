@@ -24,6 +24,7 @@ QtObject {
     property Process wallpaperSaveProc
     property Process wallpaperLoader
     property Process randomWallpaperProc
+    property Process wallpaperRestoreProc
     property Timer shuffleTimer
 
     function applyWallpaperWithSync(wallpaperName, rawPath) {
@@ -88,6 +89,17 @@ QtObject {
         wallpaperSaveProc.startDetached();
     }
 
+    // awww restores its last image by itself, except on the very first login
+    // after the installer picked a wallpaper. Wait for the daemon, then apply
+    // the saved wallpaper only when nothing is displayed yet.
+    function restoreOnFirstBoot(rawPath) {
+        let rMode = HyprlandService.wpResizeMode || "crop";
+        let gravity = HyprlandService.wpCropGravity || "center";
+        wallpaperRestoreProc.running = false;
+        wallpaperRestoreProc.command = ["sh", "-c", "for i in $(seq 1 40); do awww query >/dev/null 2>&1 && break; sleep 0.25; done; awww query 2>/dev/null | grep -q 'image:' && exit 0; if [ \"$2\" = crop ]; then exec awww img \"$1\" --resize crop --crop-gravity \"$3\" --transition-type none; else exec awww img \"$1\" --resize \"$2\" --transition-type none; fi", "mixtap3-wallpaper-restore", rawPath, rMode, gravity];
+        wallpaperRestoreProc.startDetached();
+    }
+
     function shuffle() {
         randomWallpaperProc.running = false;
         randomWallpaperProc.running = true;
@@ -108,6 +120,9 @@ QtObject {
     }
 
     wallpaperSaveProc: Process {
+    }
+
+    wallpaperRestoreProc: Process {
     }
 
     randomWallpaperProc: Process {
@@ -137,6 +152,7 @@ QtObject {
                 if (name) {
                     root.currentWallpaper = name;
                     root.currentWallpaperPath = name.startsWith("/") ? name : (Quickshell.env("HOME") + "/Pictures/Wallpapers/" + name);
+                    root.restoreOnFirstBoot(root.currentWallpaperPath);
                 }
             }
         }

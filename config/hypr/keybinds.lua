@@ -14,7 +14,7 @@ hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
 hl.bind(
 	mainMod .. " + B",
 	hl.dsp.exec_cmd(
-		"if command -v brave; then brave; elif command -v firefox; then firefox; elif command -v chromium; then chromium; else google-chrome-stable; fi"
+		"if command -v zen-browser; then zen-browser; elif command -v brave; then brave; elif command -v firefox; then firefox; elif command -v chromium; then chromium; else google-chrome-stable; fi"
 	)
 )
 
