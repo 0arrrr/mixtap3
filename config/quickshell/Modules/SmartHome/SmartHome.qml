@@ -44,6 +44,30 @@ AppWindow {
         run(["status"]);
     }
 
+    // True while a card has a slider held or a command waiting to be sent.
+    function _anyInteracting() {
+        for (let i = 0; i < cards.count; i++) {
+            let holder = cards.itemAt(i);
+            if (holder && holder.item && holder.item.interacting === true)
+                return true;
+
+        }
+        return false;
+    }
+
+    // Assigning a new array rebuilds every card, which would cancel a drag
+    // and drop a pending brightness command. So skip identical lists and
+    // wait for the next poll while a card is being used.
+    function _setDevices(list) {
+        if (JSON.stringify(list) === JSON.stringify(devices))
+            return ;
+
+        if (_anyInteracting())
+            return ;
+
+        devices = list;
+    }
+
     function _handle(res) {
         if (!res) {
             errorText = "No valid answer from the Tuya helper";
@@ -58,7 +82,7 @@ AppWindow {
             installed = res.installed !== false;
             configured = res.configured !== false;
             syncTheme = res.sync_theme === true;
-            devices = res.devices || [];
+            _setDevices(res.devices || []);
             loaded = true;
         } else if (_lastArgs[0] === "config") {
             _queue.push(["status"]);
@@ -72,7 +96,7 @@ AppWindow {
                 else
                     merged.push(d);
             }
-            devices = merged;
+            _setDevices(merged);
         }
     }
 
@@ -189,6 +213,8 @@ AppWindow {
                 spacing: Constants.sizeMd
 
                 Repeater {
+                    id: cards
+
                     model: root.devices
 
                     Loader {
@@ -240,7 +266,8 @@ AppWindow {
 
             SettingToggle {
                 label: "Sync light with wallpaper"
-                checked: root.syncTheme
+                bindTarget: root
+                bindProperty: "syncTheme"
                 enabled: !root.busy
                 onToggled: (value) => root.run(["config", "sync_theme", value ? "on" : "off"])
             }

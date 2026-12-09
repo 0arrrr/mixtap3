@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 from color_utils import sanitize_color
 
@@ -24,6 +25,30 @@ def _config_path(home):
     return os.path.join(str(home), ".config", "mixtap3", "tuya.json")
 
 
+def _sync_color_path(home):
+    override = os.environ.get("MIXTAP3_TUYA_SYNC_COLOR")
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    return os.path.join(str(home), ".cache", "mixtap3", "tuya_sync_color")
+
+
+def _store_color(path, color):
+    """Write the wanted colour atomically; the helper reads it under its lock."""
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tuya-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(color + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def apply(home, colors):
     """Push the accent to the Tuya lights without blocking the theme run.
 
@@ -33,7 +58,7 @@ def apply(home, colors):
     try:
         with open(_config_path(home), "r", encoding="utf-8") as handle:
             config = json.load(handle)
-        if not config.get("sync_theme", True):
+        if not config.get("sync_theme", False):
             return
         devices = config.get("devices")
         if not any(
@@ -43,8 +68,12 @@ def apply(home, colors):
         accent = sanitize_color(colors["accent"])
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
             return
+        try:
+            _store_color(_sync_color_path(home), accent.lower())
+        except OSError:
+            pass
         subprocess.Popen(
-            [sys.executable, HELPER, "sync-theme", "--color", accent],
+            [sys.executable, HELPER, "sync-theme", "--color", accent, "--latest"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

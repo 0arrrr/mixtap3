@@ -117,7 +117,7 @@ on the Mixtap3 login screen. See [docs/INSTALL.md](docs/INSTALL.md#clean-install
   Opus orchestrates, Sonnet writes code and Haiku runs the simple tasks.
   See [docs/AI.md](docs/AI.md).
 - Opt-in **Tuya devices** (system section): control Tuya wifi lights and robot
-  vacuums from the shell, with the lights following the wallpaper accent.
+  vacuums from the shell, with the lights optionally following the wallpaper accent.
   See [docs/SMART_HOME.md](docs/SMART_HOME.md).
 
 While it works, the installer shows the Mixtap3 logo filling up and keeps the
@@ -400,17 +400,19 @@ All desktop styles share a cohesive, shared set of utilities:
 > [!NOTE]
 > You don't need to memorize these! Press `SUPER + K` at any time to open the built-in **Keybinds Cheat Sheet** directly on your desktop.
 
-| Shortcut         | Action              |
-| :--------------- | :------------------ |
-| `CTRL + ALT + D` | Dashboard           |
-| `CTRL + ALT + M` | Music player        |
-| `CTRL + ALT + N` | Notification Center |
-| `CTRL + ALT + F` | System Usage        |
-| `CTRL + ALT + C` | Calendar            |
-| `CTRL + ALT + T` | Pomodoro            |
-| `CTRL + ALT + W` | Wallpaper Selector  |
-| `SUPER + V`      | Clipboard history   |
-| `SUPER + S`      | Mixtap3 Settings   |
+| Shortcut          | Action              |
+| :---------------- | :------------------ |
+| `CTRL + ALT + D`  | Dashboard           |
+| `CTRL + ALT + M`  | Music player        |
+| `CTRL + ALT + N`  | Notification Center |
+| `CTRL + ALT + F`  | System Usage        |
+| `CTRL + ALT + C`  | Calendar            |
+| `CTRL + ALT + T`  | Pomodoro            |
+| `CTRL + ALT + W`  | Wallpaper Selector  |
+| `CTRL + ALT + H`  | Smart home (Tuya)   |
+| `SUPER + V`       | Clipboard history   |
+| `SUPER + S`       | Mixtap3 Settings    |
+| `SUPER + ALT + L` | Toggle smart lights |
 
 ## 📜 License and Credits
 

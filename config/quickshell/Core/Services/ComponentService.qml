@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import qs.Core
 import qs.Core.Services
@@ -31,32 +32,42 @@ Item {
         return optInComponents.indexOf(componentId) !== -1;
     }
 
+    // `mixtap3 components` rewrites the file, so changes apply without a
+    // shell restart. Only the change signal is used; the content is read by
+    // loadProc.
+    FileView {
+        path: Quickshell.env("HOME") + "/.config/mixtap3/preferences.conf"
+        watchChanges: true
+        onFileChanged: componentService.refresh()
+    }
+
     Process {
         id: loadProc
 
         command: ["sh", "-c", "cat \"$HOME/.config/mixtap3/preferences.conf\" 2>/dev/null"]
-        stdout: SplitParser {
-            onRead: (data) => {
-                let ids = [];
-                let optIn = [];
-                if (data) {
-                    let lines = data.split("\n");
-                    for (let i = 0; i < lines.length; i++) {
-                        let id = lines[i].trim();
-                        if (id === "" || id.startsWith("#"))
-                            continue;
+        onExited: {
+            let ids = [];
+            let optIn = [];
+            let lines = (loadOut.text || "").split("\n");
+            for (let i = 0; i < lines.length; i++) {
+                let id = lines[i].trim();
+                if (id === "" || id.startsWith("#"))
+                    continue;
 
-                        if (id.startsWith("+"))
-                            optIn.push(id.substring(1).trim());
-                        else
-                            ids.push(id);
-                    }
-                }
-                componentService.disabledComponents = ids;
-                componentService.optInComponents = optIn;
+                if (id.startsWith("+"))
+                    optIn.push(id.substring(1).trim());
+                else
+                    ids.push(id);
             }
+            componentService.disabledComponents = ids;
+            componentService.optInComponents = optIn;
+            componentService.loaded = true;
         }
-        onExited: componentService.loaded = true;
+
+        stdout: StdioCollector {
+            id: loadOut
+        }
+
     }
 
     Component.onCompleted: refresh();

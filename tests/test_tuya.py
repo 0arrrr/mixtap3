@@ -30,6 +30,7 @@ class FakeBase:
         self.id = dev_id
         self.address = address
         self.kwargs = kwargs
+        CALLS.append((dev_id, "init", (kwargs.get("persist"),)))
 
     def _rec(self, name, *args):
         CALLS.append((self.id, name, args))
@@ -131,7 +132,14 @@ class TuyaTestCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
         self.cfg = self.dir / "cfg" / "tuya.json"
-        env = mock.patch.dict(os.environ, {"MIXTAP3_TUYA_CONFIG": str(self.cfg)})
+        self.sync_color = self.dir / "cache" / "tuya_sync_color"
+        env = mock.patch.dict(
+            os.environ,
+            {
+                "MIXTAP3_TUYA_CONFIG": str(self.cfg),
+                "MIXTAP3_TUYA_SYNC_COLOR": str(self.sync_color),
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
         mod = mock.patch.dict(sys.modules, {"tinytuya": FAKE_MODULE})
@@ -198,6 +206,10 @@ class ImportTests(TuyaTestCase):
         self.assertFalse(config["sync_theme"])
         self.assertEqual([d["name"] for d in config["devices"]], ["Salon", "Robot"])
         self.assertEqual(config["devices"][0]["key"], "k1")  # updated key
+
+    def test_new_config_does_not_sync_theme_by_default(self):
+        self.run_cli("import", self.write_wizard())
+        self.assertFalse(json.loads(self.cfg.read_text())["sync_theme"])
 
     def test_config_is_private(self):
         self.run_cli("import", self.write_wizard())
@@ -274,6 +286,32 @@ class LightTests(TuyaTestCase):
         self.assertEqual([d["name"] for d in data["devices"]], ["B"])
         self.assertEqual(self.calls("set_colour"), [("L2", "set_colour", (16, 32, 48))])
         self.assertTrue(self.calls("close"))
+
+    def test_device_name_starting_with_dash(self):
+        self.write_config([light("-night", "L1"), light("B", "L2")])
+        code, data = self.run_cli("light", "--device=-night", "off")
+        self.assertEqual(code, 0)
+        self.assertEqual([d["name"] for d in data["devices"]], ["-night"])
+        self.assertEqual(self.calls("turn_off"), [("L1", "turn_off", ())])
+
+    def test_vacuum_device_name_starting_with_dash(self):
+        self.write_config([vacuum(name="-robot")])
+        FAKE_STATE["V1"] = {"dps": {"2": False, "5": "standby"}}
+        code, data = self.run_cli("vacuum", "--device=-robot", "start")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["devices"][0]["name"], "-robot")
+
+    def test_one_persistent_connection_per_command(self):
+        self.run_cli("light", "--device", "A", "color", "#102030")
+        self.assertEqual(self.calls("init"), [("L1", "init", (True,))])
+        # turn_on and set_colour share the handle, which is closed once.
+        self.assertEqual(len(self.calls("close")), 1)
+
+    def test_handle_closed_when_the_action_fails(self):
+        with mock.patch.object(FakeBulb, "turn_on", return_value={"Error": "boom"}):
+            code, _ = self.run_cli("light", "--device", "A", "on")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.calls("close")), 1)
 
     def test_all_lights_by_default(self):
         self.run_cli("light", "brightness", "40")
@@ -352,6 +390,84 @@ class SyncThemeTests(TuyaTestCase):
         self.assertEqual(self.calls("set_colour"), [("L1", "set_colour", (255, 0, 0))])
         self.assertFalse(self.calls("turn_on"))
 
+    def test_color_by_hand_ignores_the_state_file(self):
+        self.write_config([light("On", "L1")])
+        self.sync_color.parent.mkdir(parents=True)
+        self.sync_color.write_text("#00ff00\n")
+        self.run_cli("sync-theme", "--color", "#ff0000")
+        self.assertEqual(self.calls("set_colour"), [("L1", "set_colour", (255, 0, 0))])
+
+    def test_latest_colour_from_state_file_wins(self):
+        self.write_config([light("On", "L1")])
+        self.sync_color.parent.mkdir(parents=True)
+        self.sync_color.write_text("#00ff00\n")
+        _, data = self.run_cli("sync-theme", "--color", "#ff0000", "--latest")
+        self.assertEqual(data["synced"], ["On"])
+        self.assertEqual(self.calls("set_colour"), [("L1", "set_colour", (0, 255, 0))])
+        self.assertEqual(self.calls("init"), [("L1", "init", (True,))])
+
+    def test_latest_falls_back_to_color_argument(self):
+        self.write_config([light("On", "L1")])
+        self.run_cli("sync-theme", "--color", "#ff0000", "--latest")
+        self.assertEqual(self.calls("set_colour"), [("L1", "set_colour", (255, 0, 0))])
+
+    def test_exits_early_when_colour_already_applied(self):
+        self.write_config([light("On", "L1")])
+        self.sync_color.parent.mkdir(parents=True)
+        self.sync_color.write_text("#00ff00\n")
+        self.run_cli("sync-theme", "--color", "#ff0000", "--latest")
+        CALLS.clear()
+        _, data = self.run_cli("sync-theme", "--color", "#ff0000", "--latest")
+        self.assertTrue(data["already_applied"])
+        self.assertFalse(CALLS)
+        # a newer colour is applied again
+        self.sync_color.write_text("#0000ff\n")
+        _, data = self.run_cli("sync-theme", "--color", "#ff0000", "--latest")
+        self.assertEqual(data["synced"], ["On"])
+
+    def test_lock_serialises_helpers_and_latest_is_read_after_waiting(self):
+        import fcntl
+        import threading
+
+        self.write_config([light("On", "L1")])
+        self.sync_color.parent.mkdir(parents=True)
+        self.sync_color.write_text("#111111\n")
+        lock_fd = os.open(str(self.sync_color) + ".lock", os.O_RDWR | os.O_CREAT)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        results = []
+        thread = threading.Thread(
+            target=lambda: results.append(
+                self.run_cli("sync-theme", "--color", "#111111", "--latest")
+            )
+        )
+        thread.start()
+        thread.join(0.4)
+        self.assertTrue(thread.is_alive())  # blocked on the lock
+        self.assertFalse(CALLS)
+        self.sync_color.write_text("#222222\n")  # a newer theme arrives meanwhile
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(results[0][1]["synced"], ["On"])
+        self.assertEqual(self.calls("set_colour"), [("L1", "set_colour", (34, 34, 34))])
+
+    def test_lock_timeout_is_an_error(self):
+        import fcntl
+
+        self.write_config([light("On", "L1")])
+        self.sync_color.parent.mkdir(parents=True)
+        lock_fd = os.open(str(self.sync_color) + ".lock", os.O_RDWR | os.O_CREAT)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            with mock.patch.object(tuya, "SYNC_LOCK_TIMEOUT", 0.2):
+                code, data = self.run_cli("sync-theme", "--color", "#ff0000", "--latest")
+        finally:
+            os.close(lock_fd)
+        self.assertEqual(code, 1)
+        self.assertFalse(data["ok"])
+        self.assertFalse(CALLS)
+
     def test_respects_sync_theme_setting(self):
         self.write_config([light("On", "L1")], sync_theme=False)
         _, data = self.run_cli("sync-theme", "--color", "#ff0000")
@@ -395,9 +511,24 @@ class ApplierTests(TuyaTestCase):
         args, kwargs = popen.call_args
         self.assertEqual(args[0][0], sys.executable)
         self.assertEqual(Path(args[0][1]).resolve(), SCRIPTS_DIR / "tuya" / "mixtap3_tuya.py")
-        self.assertEqual(args[0][2:], ["sync-theme", "--color", "#aabbcc"])
+        self.assertEqual(args[0][2:], ["sync-theme", "--color", "#aabbcc", "--latest"])
+        self.assertEqual(self.sync_color.read_text().strip(), "#aabbcc")
         self.assertTrue(kwargs["start_new_session"])
         self.assertEqual(kwargs["stdout"], tuya_applier.subprocess.DEVNULL)
+
+    def test_latest_colour_is_stored_before_each_spawn(self):
+        self.write_config([light()])
+        self.apply({"accent": "#111111"})
+        self.apply({"accent": "#222222"})
+        self.assertEqual(self.sync_color.read_text().strip(), "#222222")
+        self.assertEqual([p.name for p in self.sync_color.parent.iterdir()],
+                         ["tuya_sync_color"])
+
+    def test_spawns_even_if_state_file_cannot_be_written(self):
+        self.write_config([light()])
+        with mock.patch.object(tuya_applier, "_store_color", side_effect=OSError):
+            popen = self.apply()
+        popen.assert_called_once()
 
     def test_swallows_popen_errors(self):
         self.write_config([light()])

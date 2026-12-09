@@ -10,6 +10,7 @@ it is written atomically with mode 0600.
 """
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -25,6 +26,7 @@ CONNECTION_TIMEOUT = 3
 CONNECTION_RETRY_LIMIT = 1
 STATUS_DEADLINE = 4.5  # seconds to wait for all devices in `status`
 COMMAND_DEADLINE = 8.0  # seconds to wait for all devices in other commands
+SYNC_LOCK_TIMEOUT = 20.0  # seconds a theme sync waits for the previous one
 SETTLE_SECONDS = 0.5  # vacuums report the new state a moment after a command
 
 LIGHT_CATEGORIES = {"dj", "dd", "fwd", "dc", "xdd", "tgq"}
@@ -127,7 +129,7 @@ def _normalize_device(raw):
 def load_config(path=None):
     """Return the normalized config; a missing file is an empty config."""
     path = path or config_path()
-    config = {"version": CONFIG_VERSION, "sync_theme": True, "devices": []}
+    config = {"version": CONFIG_VERSION, "sync_theme": False, "devices": []}
     if not os.path.exists(path):
         return config
     try:
@@ -137,7 +139,7 @@ def load_config(path=None):
         raise TuyaError(f"Cannot read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise TuyaError(f"{path} is not a JSON object")
-    config["sync_theme"] = bool(data.get("sync_theme", True))
+    config["sync_theme"] = bool(data.get("sync_theme", False))
     devices = data.get("devices")
     if isinstance(devices, list):
         config["devices"] = [d for d in map(_normalize_device, devices) if d]
@@ -205,7 +207,8 @@ def _error_text(response):
     return None
 
 
-def _open(device):
+def _open(device, persist=False):
+    """Create a device handle; persist keeps one socket for the whole command."""
     tt = _tinytuya()
     cls = tt.BulbDevice if device["type"] == "light" else tt.Device
     handle = cls(
@@ -215,6 +218,7 @@ def _open(device):
         version=device.get("version", 3.3),
         connection_timeout=CONNECTION_TIMEOUT,
         connection_retry_limit=CONNECTION_RETRY_LIMIT,
+        persist=persist,
     )
     return handle
 
@@ -479,7 +483,7 @@ def cmd_light(args):
         parse_percent(value, "brightness")
 
     def worker(device):
-        handle = _open(device)
+        handle = _open(device, persist=True)
         try:
             run_light_action(
                 device, handle, args.action, value, args.temp, args.brightness
@@ -497,7 +501,7 @@ def cmd_vacuum(args):
     devices = _select(config, "vacuum", args.device)
 
     def worker(device):
-        handle = _open(device)
+        handle = _open(device, persist=True)
         try:
             run_vacuum_action(device, handle, args.action, args.value)
             if SETTLE_SECONDS:
@@ -509,8 +513,77 @@ def cmd_vacuum(args):
     return _command_result(_in_threads(devices, worker, COMMAND_DEADLINE))
 
 
+def sync_color_path():
+    """File that holds the colour the lights should have (written by the applier)."""
+    override = os.environ.get("MIXTAP3_TUYA_SYNC_COLOR")
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    return os.path.join(
+        os.path.expanduser("~"), ".cache", "mixtap3", "tuya_sync_color"
+    )
+
+
+def _read_color(path):
+    """Return a normalized #rrggbb from a state file, or None."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read().strip()
+        return to_hex(*parse_hex(text))
+    except (OSError, ValueError, TuyaError):
+        return None
+
+
+def _write_text_atomic(path, text):
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tuya-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class _SyncLock:
+    """Exclusive lock so only one theme sync talks to the bulbs at a time."""
+
+    def __init__(self, path, timeout):
+        self.path = path
+        self.timeout = timeout
+        self.fd = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        end = time.monotonic() + self.timeout
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                if time.monotonic() >= end:
+                    os.close(self.fd)
+                    self.fd = None
+                    raise TuyaError("Timed out waiting for another theme sync") from None
+                time.sleep(0.1)
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self.fd)
+                self.fd = None
+        return False
+
+
 def cmd_sync_theme(args):
-    r, g, b = parse_hex(args.color)
+    parse_hex(args.color)
     config = load_config()
     lights = [d for d in config["devices"] if d["type"] == "light"]
     if not lights:
@@ -519,23 +592,42 @@ def cmd_sync_theme(args):
         return {"ok": True, "synced": [], "skipped": [d["name"] for d in lights]}
     _tinytuya()
 
-    def worker(device):
-        handle = _open(device)
-        try:
-            state = handle.state()
-            if _error_text(state) or not state.get("is_on", state.get("switch")):
-                return {"name": device["name"], "synced": False}
-            _check(handle.set_colour(r, g, b))
-            return {"name": device["name"], "synced": True}
-        finally:
-            _close(handle)
-
-    synced, skipped = [], []
-    for device, result in zip(lights, _in_threads(lights, worker, COMMAND_DEADLINE)):
-        if result.get("synced"):
-            synced.append(device["name"])
+    state_path = sync_color_path()
+    applied_path = state_path + ".applied"
+    with _SyncLock(state_path + ".lock", SYNC_LOCK_TIMEOUT):
+        if args.latest:
+            # The applier stores the newest colour before it spawns a helper,
+            # so a helper that waited for the lock applies the latest one.
+            color = _read_color(state_path) or to_hex(*parse_hex(args.color))
+            if _read_color(applied_path) == color:
+                return {"ok": True, "synced": [], "skipped": [], "already_applied": True}
         else:
-            skipped.append(device["name"])
+            color = to_hex(*parse_hex(args.color))
+        r, g, b = parse_hex(color)
+
+        def worker(device):
+            handle = _open(device, persist=True)
+            try:
+                state = handle.state()
+                if _error_text(state) or not state.get("is_on", state.get("switch")):
+                    return {"name": device["name"], "synced": False}
+                _check(handle.set_colour(r, g, b))
+                return {"name": device["name"], "synced": True}
+            finally:
+                _close(handle)
+
+        synced, skipped = [], []
+        results = _in_threads(lights, worker, COMMAND_DEADLINE)
+        for device, result in zip(lights, results):
+            if result.get("synced"):
+                synced.append(device["name"])
+            else:
+                skipped.append(device["name"])
+        if synced:
+            try:
+                _write_text_atomic(applied_path, color + "\n")
+            except OSError:
+                pass
     return {"ok": True, "synced": synced, "skipped": skipped}
 
 
@@ -673,6 +765,11 @@ def build_parser():
     sync = sub.add_parser("sync-theme", help="set the lights that are on to a colour")
     sync.add_argument("--color", required=True)
     sync.add_argument("--force", action="store_true")
+    sync.add_argument(
+        "--latest",
+        action="store_true",
+        help="apply the newest colour from the sync state file (used by the theme applier)",
+    )
 
     config = sub.add_parser("config", help="change settings")
     config.add_argument("setting", choices=["sync_theme"])

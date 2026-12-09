@@ -13,11 +13,13 @@ Card {
     // Light colours are data sent to the bulb, not UI chrome.
     readonly property var presets: ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#00c7be", "#0a84ff", "#bf5af2", "#ff2d92"]
     property string _pendingColor: ""
+    // True while the slider is held or a brightness command is waiting to be sent.
+    readonly property bool interacting: brightnessSlider.pressed || _brightnessTimer.running
 
     signal command(var args)
 
     function _send(args) {
-        root.command(["light", "--device", root.device.name].concat(args));
+        root.command(["light", "--device=" + root.device.name].concat(args));
     }
 
     cardRadius: Constants.sizeLg
@@ -75,6 +77,8 @@ Card {
         }
 
         ThemedSlider {
+            id: brightnessSlider
+
             visible: root.online
             label: "Brightness"
             from: 1

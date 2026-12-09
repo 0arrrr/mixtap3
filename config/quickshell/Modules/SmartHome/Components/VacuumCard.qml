@@ -12,10 +12,13 @@ Card {
     readonly property bool online: device.online !== false
     readonly property var suctionLevels: ["gentle", "normal", "strong"]
 
+    // Nothing here waits to be sent; the property keeps the cards uniform.
+    readonly property bool interacting: false
+
     signal command(var args)
 
     function _send(args) {
-        root.command(["vacuum", "--device", root.device.name].concat(args));
+        root.command(["vacuum", "--device=" + root.device.name].concat(args));
     }
 
     cardRadius: Constants.sizeLg

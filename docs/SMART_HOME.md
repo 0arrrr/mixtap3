@@ -22,7 +22,9 @@ The component is opt-in. Pick **Tuya devices** in the selector
 +tuya
 ```
 
-Then run `mixtap3 update` to install `python-tinytuya`.
+Then run `mixtap3 update` to install `python-tinytuya`. The shell watches
+`preferences.conf`, so the widget appears as soon as the file changes; the
+update restarts the shell anyway.
 
 ## Getting the local keys (once)
 
@@ -63,7 +65,7 @@ written with mode `0600` because it holds the local keys.
 ```json
 {
   "version": 1,
-  "sync_theme": true,
+  "sync_theme": false,
   "devices": [
     {"name": "Light", "type": "light", "id": "...", "key": "...",
      "ip": "192.168.1.50", "version": 3.3},
@@ -89,18 +91,28 @@ written with mode `0600` because it holds the local keys.
 
 ## Widget and keybinds
 
-The widget is named `smarthome` and shows each device with its controls; the
-keybinds are listed in the in-shell cheat sheet (`SUPER + K`).
+The widget is named `smarthome` and shows each device with its controls.
+
+- `CTRL + ALT + H` toggles the Smart home widget.
+- `SUPER + ALT + L` toggles the lights (all lights on or off, without opening
+  the widget).
+
+All keybinds are also listed in the in-shell cheat sheet (`SUPER + K`).
 
 ## Theme sync
 
-When `sync_theme` is on, every theme change (new wallpaper or scheme) sets the
-lights that are **on** to the new accent colour. Lights that are off are left
-alone and never turned on. The update runs in the background and never delays
-the theme.
+Theme sync is **off by default**. Turn it on with the "Sync light with
+wallpaper" switch in the widget or with the command below. When `sync_theme`
+is on, every theme change (new wallpaper or scheme) sets the lights that are
+**on** to the new accent colour. Lights that are off are left alone and never
+turned on. The update runs in the background and never delays the theme.
+
+Quick successive theme changes are serialised: the newest colour is stored in
+`~/.cache/mixtap3/tuya_sync_color` and the helpers take a lock, so the lights
+always end on the latest accent.
 
 ```bash
-python ~/.config/quickshell/Scripts/tuya/mixtap3_tuya.py config sync_theme off
+python ~/.config/quickshell/Scripts/tuya/mixtap3_tuya.py config sync_theme on|off
 ```
 
 ## Command line
@@ -112,7 +124,7 @@ Every command prints one JSON object; failures print
 mixtap3_tuya.py status
 mixtap3_tuya.py light [--device NAME] on|off|toggle|brightness PCT|color HEX|white [--temp PCT]
 mixtap3_tuya.py vacuum [--device NAME] start|pause|dock|suction LEVEL
-mixtap3_tuya.py sync-theme --color HEX [--force]
+mixtap3_tuya.py sync-theme --color HEX [--force]   # applied immediately, by hand
 mixtap3_tuya.py config sync_theme on|off
 mixtap3_tuya.py import PATH
 ```
