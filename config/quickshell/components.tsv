@@ -27,3 +27,4 @@ dunst	Dunst notifications	system	0						Disable dunst (Quickshell handles notifi
 battery	Battery charge limit	system	0						Laptop battery charge limit and sudoers rule
 ddc	External monitor brightness	system	0		ddcutil				DDC/CI brightness support (i2c)
 services	System services	system	0						Enable NetworkManager, bluetooth and power-profiles-daemon
+tuya	Tuya devices	system	opt		python-tinytuya	tuya			Control Tuya wifi lights and robot vacuums from the shell, synced with the wallpaper (opt-in)

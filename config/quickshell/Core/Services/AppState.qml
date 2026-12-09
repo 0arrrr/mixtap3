@@ -30,7 +30,7 @@ Item {
     property real activeNotificationWidth: 0
     property real activeNotificationHeight: 0
     readonly property var focusWidgets: ["launcher", "clipboard", "wallpaper", "screenshot", "powerMenu"]
-    readonly property var standaloneWindows: ["mixtap3_settings", "mixtap3_keybinds", "packagemanager", "pomodoro"]
+    readonly property var standaloneWindows: ["mixtap3_settings", "mixtap3_keybinds", "packagemanager", "pomodoro", "smarthome"]
     readonly property int activeTrayIndex: {
         if (!activeWidget || !activeWidget.startsWith("systemTray_"))
             return -1;

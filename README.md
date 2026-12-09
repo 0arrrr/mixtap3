@@ -116,6 +116,9 @@ on the Mixtap3 login screen. See [docs/INSTALL.md](docs/INSTALL.md#clean-install
   memory, connects its MCP server, and deploys the Mixtap3 agents and skills:
   Opus orchestrates, Sonnet writes code and Haiku runs the simple tasks.
   See [docs/AI.md](docs/AI.md).
+- Opt-in **Tuya devices** (system section): control Tuya wifi lights and robot
+  vacuums from the shell, with the lights following the wallpaper accent.
+  See [docs/SMART_HOME.md](docs/SMART_HOME.md).
 
 While it works, the installer shows the Mixtap3 logo filling up and keeps the
 command output in `~/.local/state/mixtap3/install.log` (`MIXTAP3_VERBOSE=1`
@@ -302,6 +305,7 @@ copies the updated configuration, installs new dependencies, refreshes the
 | [Advanced usage](docs/ADVANCED.md)         | Non-interactive flags, dry runs and automation     |
 | [Components](docs/COMPONENTS.md)           | Manifest format and runtime gating                 |
 | [AI agents](docs/AI.md)                    | Claude, OpenCode, Engram memory and the agent kit  |
+| [Smart home](docs/SMART_HOME.md)           | Tuya lights and robot vacuums (opt-in)             |
 | [Post-installation setup](docs/SETUP.md)   | Avatar, wallpapers, monitors, OCR and DDC/CI       |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Logs, brightness, notifications and install errors |
 

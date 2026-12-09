@@ -155,6 +155,10 @@ hl.bind("CTRL + ALT + P", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_
 hl.bind(mainMod .. " + K", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_mixtap3_keybinds"))
 -- # Toggle Pomodoro
 hl.bind("CTRL + ALT + T", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_pomodoro"))
+-- # Toggle Smart Home
+hl.bind("CTRL + ALT + H", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_smarthome"))
+-- # Toggle Smart Lights
+hl.bind(mainMod .. " + ALT + L", hl.dsp.exec_cmd("python3 $HOME/.config/quickshell/Scripts/tuya/mixtap3_tuya.py light toggle"))
 
 -- ## Window Groups
 

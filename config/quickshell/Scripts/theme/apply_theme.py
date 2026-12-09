@@ -22,6 +22,7 @@ from theme_appliers import (
     qt,
     sddm,
     starship,
+    tuya,
 )
 
 APPLIERS = {
@@ -35,6 +36,7 @@ APPLIERS = {
     "lazygit": lazygit.apply,
     "obsidian": obsidian.apply,
     "sddm": sddm.apply,
+    "tuya": tuya.apply,
 }
 
 

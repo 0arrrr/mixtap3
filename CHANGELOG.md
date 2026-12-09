@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tuya devices (opt-in)**: new `tuya` component that controls Tuya wifi lights and robot vacuums locally through `python-tinytuya`, with a `mixtap3_tuya.py` helper (`status`, `light`, `vacuum`, `sync-theme`, `config`, `import`) that reads device keys from `~/.config/mixtap3/tuya.json` (mode 0600). Lights can follow the wallpaper accent after every theme change. Enable it with `+tuya`; see `docs/SMART_HOME.md`.
+
 - **Logo installer screen**: `mixtap3 install` and `mixtap3 update` show the Mixtap3 logo from the README (the cassette mark with turning reels, drawn with half blocks, next to the MIXTAP3 wordmark) that fills with colour from left to right as the work progresses, with the current step and a one-line activity hint underneath. All command output goes to `~/.local/state/mixtap3/install.log` instead of the screen, and commands get no terminal input, so a hidden prompt can never hang the install. Set `MIXTAP3_VERBOSE=1` to see every command. It is skipped for dry runs, piped output, small terminals, `TERM=dumb`, `NO_COLOR` and `MIXTAP3_PLAIN=1`.
 
 - **Clean CachyOS install from the bootstrap**: `bootstrap.sh` first offers a clean install of the operating system. It downloads the minimal CachyOS TUI installer (pinned and checked against its SHA-256; `MIXTAP3_OS_SCRIPT_URL` picks another script, `--os-install` skips the question) and runs it with its own reboot question skipped, then offers to install Mixtap3 into the new system straight from the live ISO through `arch-chroot`, without rebooting in between.

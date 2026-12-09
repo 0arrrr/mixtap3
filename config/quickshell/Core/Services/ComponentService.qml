@@ -5,13 +5,15 @@ import qs.Core.Services
 
 // The components that are disabled are listed in the preferences file, one
 // id per line. A component is enabled unless it is listed there, which is
-// the same rule the installer and the theme appliers use.
+// the same rule the installer and the theme appliers use. Opt-in components
+// are the opposite: they are enabled only by a `+id` line.
 pragma Singleton
 
 Item {
     id: componentService
 
     property var disabledComponents: []
+    property var optInComponents: []
     property bool loaded: false
 
     // Read the preferences again, so a change made with
@@ -25,6 +27,10 @@ Item {
         return disabledComponents.indexOf(componentId) === -1;
     }
 
+    function isOptInEnabled(componentId) {
+        return optInComponents.indexOf(componentId) !== -1;
+    }
+
     Process {
         id: loadProc
 
@@ -32,15 +38,22 @@ Item {
         stdout: SplitParser {
             onRead: (data) => {
                 let ids = [];
+                let optIn = [];
                 if (data) {
                     let lines = data.split("\n");
                     for (let i = 0; i < lines.length; i++) {
                         let id = lines[i].trim();
-                        if (id !== "" && !id.startsWith("#"))
+                        if (id === "" || id.startsWith("#"))
+                            continue;
+
+                        if (id.startsWith("+"))
+                            optIn.push(id.substring(1).trim());
+                        else
                             ids.push(id);
                     }
                 }
                 componentService.disabledComponents = ids;
+                componentService.optInComponents = optIn;
             }
         }
         onExited: componentService.loaded = true;
