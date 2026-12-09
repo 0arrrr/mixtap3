@@ -76,7 +76,10 @@ install. The bootstrap detects the live ISO and asks:
    downloads the minimal CachyOS TUI installer
    ([`cachyos-tui-install.sh`](https://gist.github.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae)),
    pinned to a revision and checked against its SHA-256, asks for
-   confirmation and runs it. In it you partition by hand (for example `/` on
+   confirmation, checks that the CachyOS mirrors are reachable and runs it.
+   The network check retries for a few seconds, tries several mirrors and
+   IPv4 alone, and when it fails it says why (DNS, timeout, TLS or the clock,
+   no default route) instead of stopping at a generic error. In it you partition by hand (for example `/` on
    an NVMe and `/home` on an HDD), pick the kernel, the CachyOS repos for your
    CPU, the bootloader, the optional packages, the locale and the user. Its
    own "reboot now?" question is skipped so that Mixtap3 can come next.
