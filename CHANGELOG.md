@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Clicking a notification now focuses the window of the app that sent it (and runs the notification's default action), from both the popup and the notification center.
+
 ### Changed
 
 - The computer no longer suspends after 20 minutes of inactivity. hypridle still locks the screen after 10 minutes and turns it off after 15; `config/hypr/hypridle.conf` shows how to bring idle suspend back.
