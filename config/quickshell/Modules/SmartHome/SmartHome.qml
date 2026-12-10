@@ -18,6 +18,12 @@ AppWindow {
     property bool installed: true
     property bool configured: true
     property bool syncTheme: false
+    property string syncMode: "wallpaper"
+    property string customColor: "#ff6a00"
+    property bool offOnShutdown: true
+    property bool loginRequested: false
+    readonly property bool showLogin: loaded && installed && (!configured || loginRequested)
+    readonly property var swatches: ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#00c7be", "#0a84ff", "#bf5af2", "#ff2d92", "#ffffff"]
     property string errorText: ""
     property bool busy: false
     property var _queue: []
@@ -82,9 +88,19 @@ AppWindow {
             installed = res.installed !== false;
             configured = res.configured !== false;
             syncTheme = res.sync_theme === true;
+            syncMode = res.sync_mode || "wallpaper";
+            customColor = res.custom_color || "#ff6a00";
+            offOnShutdown = res.off_on_shutdown !== false;
             _setDevices(res.devices || []);
             loaded = true;
         } else if (_lastArgs[0] === "config") {
+            // Show the saved value at once, then confirm with a status call.
+            if (res.sync_mode !== undefined)
+                syncMode = res.sync_mode;
+
+            if (res.custom_color !== undefined)
+                customColor = res.custom_color;
+
             _queue.push(["status"]);
         } else if (res.devices) {
             // Merge the returned device states into the list.
@@ -108,7 +124,24 @@ AppWindow {
             loaded = false;
             errorText = "";
             refresh();
+        } else {
+            loginRequested = false;
+            login.cancel();
         }
+    }
+
+    function _hexColor(c) {
+        const hex = (v) => ("0" + Math.round(v * 255).toString(16)).slice(-2);
+        return "#" + hex(c.r) + hex(c.g) + hex(c.b);
+    }
+
+    function _setCustomColor(text) {
+        let t = text.trim();
+        if (!/^#?[0-9a-fA-F]{6}$/.test(t))
+            return false;
+
+        run(["config", "custom_color", t.charAt(0) === "#" ? t : "#" + t]);
+        return true;
     }
 
     Process {
@@ -180,17 +213,23 @@ AppWindow {
             Layout.margins: Constants.sizeLg
         }
 
-        ThemedText {
-            visible: root.loaded && root.installed && !root.configured
-            text: "Run the tinytuya wizard, then: python3 ~/.config/quickshell/Scripts/tuya/mixtap3_tuya.py import devices.json — see docs/SMART_HOME.md"
-            color: Theme.muted
-            wrapMode: Text.WordWrap
+        TuyaLogin {
+            id: login
+
+            visible: root.showLogin
+            canClose: root.configured
             Layout.fillWidth: true
-            Layout.margins: Constants.sizeLg
+            Layout.fillHeight: true
+            onClosed: root.loginRequested = false
+            onFinished: {
+                root.loginRequested = false;
+                root.loaded = false;
+                root.refresh();
+            }
         }
 
         ThemedText {
-            visible: root.loaded && root.installed && root.configured && root.devices.length === 0
+            visible: root.loaded && root.installed && root.configured && !root.showLogin && root.devices.length === 0
             text: "No devices found"
             color: Theme.muted
             Layout.alignment: Qt.AlignHCenter
@@ -200,7 +239,7 @@ AppWindow {
         ScrollView {
             id: scroll
 
-            visible: root.loaded && root.installed && root.configured && root.devices.length > 0
+            visible: root.loaded && root.installed && root.configured && !root.showLogin
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: Constants.sizeLg
@@ -249,29 +288,119 @@ AppWindow {
 
                 }
 
+                Divider {
+                }
+
+                SettingToggle {
+                    label: "Sync light with wallpaper"
+                    bindTarget: root
+                    bindProperty: "syncTheme"
+                    enabled: !root.busy
+                    onToggled: (value) => root.run(["config", "sync_theme", value ? "on" : "off"])
+                }
+
+                SettingSegmented {
+                    label: "Light colour"
+                    description: "Applies to lights that are on"
+                    enabled: root.syncTheme && !root.busy
+                    opacity: enabled ? 1 : 0.5
+                    model: [{
+                        "text": "Wallpaper",
+                        "value": "wallpaper"
+                    }, {
+                        "text": "Complementary",
+                        "value": "complementary"
+                    }, {
+                        "text": "Custom",
+                        "value": "custom"
+                    }]
+                    currentValue: root.syncMode
+                    onActivated: (val) => root.run(["config", "sync_mode", val])
+                }
+
+                RowLayout {
+                    visible: root.syncMode === "custom"
+                    enabled: root.syncTheme && !root.busy
+                    opacity: enabled ? 1 : 0.5
+                    Layout.fillWidth: true
+                    spacing: Constants.sizeXs
+
+                    Repeater {
+                        model: [Theme.accent.toString()].concat(root.swatches)
+
+                        Rectangle {
+                            required property string modelData
+                            readonly property string hex: root._hexColor(Qt.color(modelData))
+
+                            width: Constants.size2Xl
+                            height: Constants.size2Xl
+                            radius: width / 2
+                            color: modelData
+                            border.width: hex === root.customColor ? 3 : 1
+                            border.color: hex === root.customColor ? Theme.fg : Theme.border
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.run(["config", "custom_color", parent.hex])
+                            }
+
+                        }
+
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                    }
+
+                    ThemedTextField {
+                        id: hexField
+
+                        Layout.fillWidth: false
+                        Layout.preferredWidth: 110
+                        placeholderText: "#rrggbb"
+                        text: root.customColor
+
+                        Connections {
+                            function onAccepted() {
+                                root._setCustomColor(hexField.textField.text);
+                            }
+
+                            target: hexField.textField
+                        }
+
+                    }
+
+                }
+
+                SettingToggle {
+                    label: "Turn lights off on shutdown"
+                    description: "When the computer powers off or restarts"
+                    bindTarget: root
+                    bindProperty: "offOnShutdown"
+                    enabled: !root.busy
+                    onToggled: (value) => root.run(["config", "off_on_shutdown", value ? "on" : "off"])
+                }
+
+                SettingRowTemplate {
+                    label: "Smart Life account"
+                    description: "Log in again to refresh the devices and keys"
+
+                    ThemedButton {
+                        text: "Log in again"
+                        disabled: root.busy
+                        onClicked: root.loginRequested = true
+                    }
+
+                }
+
             }
 
         }
 
         Item {
             Layout.fillHeight: true
-            visible: !scroll.visible
-        }
-
-        RowLayout {
-            visible: root.loaded && root.installed && root.configured
-            Layout.fillWidth: true
-            Layout.margins: Constants.sizeLg
-            spacing: Constants.sizeMd
-
-            SettingToggle {
-                label: "Sync light with wallpaper"
-                bindTarget: root
-                bindProperty: "syncTheme"
-                enabled: !root.busy
-                onToggled: (value) => root.run(["config", "sync_theme", value ? "on" : "off"])
-            }
-
+            visible: !scroll.visible && !root.showLogin
         }
 
     }

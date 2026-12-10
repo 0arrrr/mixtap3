@@ -10,8 +10,10 @@ Item {
 
     property bool clickable: true
     property real artSize: Constants.sizeXl
-    readonly property bool hasPlayingMedia: MprisService.activePlayer !== null && (((MprisService.activePlayer.trackTitle || "").trim() !== "") || ((MprisService.activePlayer.trackArtist || "").trim() !== ""))
-    readonly property bool showMedia: (SettingsService.islandRightMode === "music") || (SettingsService.islandRightMode === "auto" && hasPlayingMedia)
+    // Id from SettingsService.islandRightModuleCatalog ("music" or "controlCenter").
+    property string moduleId: "controlCenter"
+    readonly property var info: SettingsService.islandRightModuleInfo(moduleId)
+    readonly property bool showMedia: moduleId === "music"
 
     clip: true
 
@@ -102,11 +104,25 @@ Item {
     // Tune SVG Icon (Control Center)
     SvgIcon {
         anchors.centerIn: parent
-        icon: "tune"
+        icon: root.info ? root.info.icon : "tune"
         iconSize: Constants.sizeLg
         iconColor: Theme.fg
         visible: !root.showMedia
         flat: true
+    }
+
+    opacity: (moduleHover.hovered && root.clickable) ? 1 : 0.8
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: Constants.animFast
+            easing.type: Easing.OutCubic
+        }
+
+    }
+
+    HoverHandler {
+        id: moduleHover
     }
 
     MouseArea {
@@ -118,10 +134,8 @@ Item {
             if (mouse.button === Qt.RightButton && root.showMedia && MprisService.activePlayer) {
                 MprisService.activePlayer.togglePlaying();
             } else {
-                if (root.showMedia)
-                    AppState.toggleWidget("music");
-                else
-                    AppState.toggleWidget("controlCenter");
+                if (root.info && root.info.widget !== "")
+                    AppState.toggleWidget(root.info.widget);
             }
         }
     }

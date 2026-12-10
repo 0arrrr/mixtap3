@@ -26,5 +26,11 @@ QtObject {
         "subtitle": "Mixtap3",
         "widgetId": "pomodoro",
         "keywords": ["pomodoro", "timer", "temporizador", "focus", "enfoque"]
+    }, {
+        "name": "Ideas",
+        "subtitle": "Mixtap3",
+        "widgetId": "ideas",
+        "component": "ideas",
+        "keywords": ["ideas", "kanban", "board", "tablero", "plan", "agent", "agente"]
     }]
 }

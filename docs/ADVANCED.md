@@ -176,7 +176,7 @@ CLI before running `mixtap3 install`. These variables override its defaults:
 | `MIXTAP3_REPO_URL` | Git remote. Default: the GitHub repository. |
 | `MIXTAP3_REF` | Branch or tag to install. Default: `trunk`. |
 | `MIXTAP3_OS_INSTALL` | `1` runs the clean OS (CachyOS) install first, `0` never asks. Same as `--os-install` / `--no-os-install`. |
-| `MIXTAP3_OS_SCRIPT_URL` | Another OS install script instead of the pinned CachyOS TUI installer: a gist page URL or a raw URL. |
+| `MIXTAP3_OS_SCRIPT_URL` | Another OS install script instead of the repository's `os/cachyos-install.sh`: a gist page URL or a raw URL. A script without the `CACHYOS_*` interface (see [INSTALL.md](INSTALL.md#the-cachyos-installer)) is sourced through a small wrapper when it can be, or run as it is. |
 | `MIXTAP3_TARGET_ROOT` | Where the new system is mounted after the OS install. Default: `/mnt`. |
 | `MIXTAP3_TARGET_USER` | User of the new system to install Mixtap3 for. Default: the only regular user, or asked. |
 

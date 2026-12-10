@@ -16,22 +16,30 @@ IslandBackground {
     readonly property bool isTarget: islandBar.activeIslandTarget === "right" && (islandBar.isOpen || islandBar.isRemoving)
     readonly property bool isHovered: rightHover.hovered && !islandBar.isOpen && openProgress === 0
     readonly property bool isTranslated: isHovered || isTarget || openProgress > 0
-    readonly property bool hasPlayingMedia: MprisService.activePlayer !== null && (((MprisService.activePlayer.trackTitle || "").trim() !== "") || ((MprisService.activePlayer.trackArtist || "").trim() !== ""))
-    readonly property bool showMedia: islandBar ? islandBar.showMediaOnRight : ((SettingsService.islandRightMode === "music") || (SettingsService.islandRightMode === "auto" && hasPlayingMedia))
-    readonly property bool isMusicActive: showMedia && MprisService.isPlaying
     property real trayWidth: 0
     property bool trayAvailable: false
     readonly property bool showTray: SettingsService.islandShowTray && trayAvailable
-    // Media block: artwork 20 + gap 8 + visualizer 14 (4 bars + 3 gaps).
+    // Music module: artwork 20 + gap 8 + visualizer 14 (4 bars + 3 gaps) while playing.
     readonly property real artSize: Constants.sizeXl
     readonly property real artGap: Constants.sizeXs
     readonly property real cavaWidth: Constants.sizeSm + Constants.size3Xs
     readonly property real playingMediaW: artSize + artGap + cavaWidth
     readonly property real pausedMediaW: artSize
-    readonly property real tuneMediaW: artSize
-    readonly property real mediaW: isMusicActive ? playingMediaW : (showMedia ? pausedMediaW : tuneMediaW)
+    readonly property var modules: islandBar.rightModules
+    readonly property real modulesW: {
+        let w = 0;
+        for (let i = 0; i < modules.length; i++)
+            w += moduleWidth(modules[i]);
+
+        return w + Math.max(0, modules.length - 1) * islandBar.idleSpacing;
+    }
+
+    function moduleWidth(id) {
+        return (id === "music" && MprisService.isPlaying) ? playingMediaW : artSize;
+    }
+
     readonly property real sidePadding: Constants.sizeXs
-    readonly property real targetIdleW: sidePadding * 2 + mediaW + (showTray ? (islandBar.idleSpacing + trayWidth) : 0)
+    readonly property real targetIdleW: sidePadding * 2 + modulesW + (showTray ? (islandBar.idleSpacing + trayWidth) : 0)
     property real smoothIdleW: targetIdleW
     readonly property real idleW: smoothIdleW
     readonly property real idleH: islandBar.idleHeight
@@ -73,14 +81,20 @@ IslandBackground {
             anchors.centerIn: parent
             spacing: islandBar.idleSpacing
 
-            IslandMediaArt {
-                id: mediaArt
+            Repeater {
+                model: root.modules
 
-                Layout.alignment: Qt.AlignVCenter
-                artSize: root.artSize
-                implicitWidth: root.mediaW
-                implicitHeight: root.idleH
-                clickable: !islandBar.isOpen
+                IslandRightModule {
+                    required property string modelData
+
+                    Layout.alignment: Qt.AlignVCenter
+                    moduleId: modelData
+                    artSize: root.artSize
+                    implicitWidth: root.moduleWidth(modelData)
+                    implicitHeight: root.idleH
+                    clickable: !islandBar.isOpen
+                }
+
             }
 
             SystemTrayGroup {

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Core
@@ -45,24 +46,65 @@ AppContainer {
             bindProperty: "islandSinglePill"
         }
 
-        SettingSegmented {
-            label: "Right Circular Island"
-            description: "Choose what to display in the right circular island (Music cover or Control Center)"
-            visible: !SettingsService.islandSinglePill
-            model: [{
-                "text": "Auto (Music or Tune)",
-                "value": "auto"
-            }, {
-                "text": "Always Music",
-                "value": "music"
-            }, {
-                "text": "Always Control Center",
-                "value": "control_center"
-            }]
-            currentValue: SettingsService.islandRightMode
-            onActivated: (value) => {
-                SettingsService.islandRightMode = value;
+        // Right circular island: one toggle per module in the catalog, then the
+        // order of the enabled ones. At least one module always stays enabled.
+        Repeater {
+            model: SettingsService.islandRightModuleCatalog
+
+            SettingToggle {
+                id: moduleToggle
+
+                required property var modelData
+                readonly property bool moduleOn: SettingsService.islandRightModules.indexOf(modelData.id) !== -1
+
+                label: "Right Island: " + modelData.label
+                description: modelData.description
+                visible: !SettingsService.islandSinglePill
+                enabled: !(moduleOn && SettingsService.islandRightModules.length <= 1)
+                onToggled: (value) => {
+                    SettingsService.setIslandRightModuleEnabled(modelData.id, value);
+                }
+
+                // Keep following the setting after the user has clicked the switch.
+                Binding {
+                    target: moduleToggle
+                    property: "checked"
+                    value: moduleToggle.moduleOn
+                }
             }
+
+        }
+
+        Repeater {
+            model: SettingsService.islandRightModules
+
+            SettingRowTemplate {
+                required property string modelData
+                required property int index
+
+                label: "Right Island Order: " + (SettingsService.islandRightModuleInfo(modelData) ? SettingsService.islandRightModuleInfo(modelData).label : modelData)
+                description: "Position " + (index + 1) + " of " + SettingsService.islandRightModules.length
+                visible: !SettingsService.islandSinglePill && SettingsService.islandRightModules.length > 1
+
+                RowLayout {
+                    spacing: Constants.sizeXs
+
+                    SvgIconButton {
+                        icon: "chevron-left"
+                        disabled: index === 0
+                        onClicked: SettingsService.moveIslandRightModule(modelData, -1)
+                    }
+
+                    SvgIconButton {
+                        icon: "chevron-right"
+                        disabled: index === SettingsService.islandRightModules.length - 1
+                        onClicked: SettingsService.moveIslandRightModule(modelData, 1)
+                    }
+
+                }
+
+            }
+
         }
 
         SettingToggle {

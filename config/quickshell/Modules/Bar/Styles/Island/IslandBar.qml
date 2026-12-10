@@ -16,7 +16,22 @@ Item {
     property bool isOpen: false
     property bool isRemoving: false
     readonly property bool hasPlayingMedia: MprisService.activePlayer !== null && (((MprisService.activePlayer.trackTitle || "").trim() !== "") || ((MprisService.activePlayer.trackArtist || "").trim() !== ""))
-    readonly property bool showMediaOnRight: (SettingsService.islandRightMode === "music") || (SettingsService.islandRightMode === "auto" && hasPlayingMedia)
+    // Concrete module ids shown in the right island ("auto" resolved, unknown
+    // ids dropped, duplicates removed, never empty).
+    readonly property var rightModules: {
+        let out = [];
+        let configured = SettingsService.islandRightModules;
+        for (let i = 0; i < configured.length; i++) {
+            let id = configured[i] === "auto" ? (hasPlayingMedia ? "music" : "controlCenter") : configured[i];
+            if (SettingsService.islandRightModuleInfo(id) !== null && out.indexOf(id) === -1)
+                out.push(id);
+
+        }
+        if (out.length === 0)
+            out.push("controlCenter");
+
+        return out;
+    }
     property string currentIslandTarget: ""
     readonly property string activeIslandTarget: (isOpen || isRemoving) && currentIslandTarget !== "" ? currentIslandTarget : getTargetPill(effectivePanel)
     readonly property bool isOverlayActive: isOpen || (leftPill.openProgress > 0.001) || (centerPill.openProgress > 0.001) || (rightPill.openProgress > 0.001) || isRemoving
@@ -99,21 +114,16 @@ Item {
         if (panel === "dashboard")
             return "left";
 
-        if (islandBar.showMediaOnRight) {
-            if (panel === "music")
+        // Panels of a module shown in the right island expand from it.
+        for (let i = 0; i < rightModules.length; i++) {
+            let info = SettingsService.islandRightModuleInfo(rightModules[i]);
+            if (info && info.widget === panel)
                 return "right";
-
-            if (panel === "controlCenter")
-                return "center";
-
-        } else {
-            if (panel === "controlCenter")
-                return "right";
-
-            if (panel === "music")
-                return "center";
 
         }
+        if (panel === "music" || panel === "controlCenter")
+            return "center";
+
         if (panel === "calendar" || panel === "systemUsage" || panel === "launcher" || panel === "clipboard" || panel === "wallpaper" || panel === "notificationsCenter" || panel === "screenshot" || panel === "powerMenu")
             return "center";
 

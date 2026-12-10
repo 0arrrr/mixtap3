@@ -6,10 +6,12 @@
 # ~/.local/bin and starts `mixtap3 install`. It is safe to run again: an
 # existing clone is updated with `git pull --ff-only`.
 #
-# It first offers a clean install of the operating system (CachyOS): the OS
-# install script is downloaded and run, and Mixtap3 can then be installed into
-# the new system straight from the live ISO, through arch-chroot, without a
-# reboot in between.
+# It first offers a clean install of the operating system (CachyOS) with
+# os/cachyos-install.sh of this repository (a hub-style TUI with the oarpy logo
+# screen): the copy next to this script when it runs from a checkout, otherwise
+# the one of the repository at MIXTAP3_REF, downloaded. Mixtap3 can then be
+# installed into the new system straight from the live ISO, through arch-chroot,
+# without a reboot in between.
 #
 # Usage:
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/bootstrap.sh)"
@@ -22,9 +24,16 @@
 #   MIXTAP3_REPO_URL       Git remote                (default: GitHub)
 #   MIXTAP3_REF            Branch or tag to install  (default: trunk)
 #   MIXTAP3_OS_INSTALL     1 = clean OS install first, 0 = never ask
-#   MIXTAP3_OS_SCRIPT_URL  OS install script (a gist URL or raw URL)
+#   MIXTAP3_OS_SCRIPT_URL  Another OS install script instead of os/cachyos-install.sh
+#                          (a gist URL or raw URL)
 #   MIXTAP3_TARGET_ROOT    Where the new system is mounted (default: /mnt)
 #   MIXTAP3_TARGET_USER    User of the new system to install Mixtap3 for
+#
+# Interface with the OS install script (set by this bootstrap; os/cachyos-install.sh
+# reads them): CACHYOS_NO_REBOOT=1 (no reboot offer), CACHYOS_ROOT_FILE=<path>
+# (it writes the new root partition there) and CACHYOS_SKIP_NET_CHECK=1 (the
+# network was already checked here). A custom script without this interface is
+# run through a small wrapper when it can be sourced, or as it is.
 
 set -euo pipefail
 
@@ -34,13 +43,27 @@ REPO_DIR="${MIXTAP3_DIR:-$HOME/.mixtap3}"
 BIN_DIR="${MIXTAP3_BIN_DIR:-$HOME/.local/bin}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mixtap3"
 
-# The CachyOS install script offered before Mixtap3: the minimal TUI installer
-# (cachyos-tui-install.sh), pinned to a revision of its gist and checked against
-# its SHA-256. MIXTAP3_OS_SCRIPT_URL picks another script; a gist page URL works
-# too and is turned into the raw URL of the gist's first file.
-DEFAULT_OS_SCRIPT_URL="https://gist.githubusercontent.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae/raw/271c1fa4cab4333404222a91a2c349b94ed5aa37/cachyos-tui-install.sh"
-DEFAULT_OS_SCRIPT_SHA256="f1b4ec11116dc9c439c47a52e84de32295ea9572ca779db4cc12a055030b9471"
-OS_SCRIPT_URL="${MIXTAP3_OS_SCRIPT_URL:-$DEFAULT_OS_SCRIPT_URL}"
+# The CachyOS install script offered before Mixtap3 is os/cachyos-install.sh of
+# this repository (same trust as this bootstrap): the copy next to this script
+# when it runs from a checkout, otherwise it is downloaded from the repository
+# at $REF. MIXTAP3_OS_SCRIPT_URL picks another script; a gist page URL works too
+# and is turned into the raw URL of the gist's first file.
+# The repository comes from MIXTAP3_REPO_URL when that is a github.com URL, so a
+# fork installs its own script; otherwise oarpy/mixtap3. No pinned hash: the
+# script is trusted like this bootstrap itself.
+OS_RAW_REPO="oarpy/mixtap3"
+case "$REPO_URL" in
+  https://github.com/* | git@github.com:*)
+    _repo="${REPO_URL#*github.com[/:]}"
+    _repo="${_repo%/}"
+    _repo="${_repo%.git}"
+    [[ "$_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] && OS_RAW_REPO="$_repo"
+    ;;
+esac
+DEFAULT_OS_SCRIPT_URL="https://raw.githubusercontent.com/$OS_RAW_REPO/$REF/os/cachyos-install.sh"
+OS_SCRIPT_URL="${MIXTAP3_OS_SCRIPT_URL:-}"
+# This file, when it runs from a file (empty for `bash -c "$(curl ...)"`).
+SELF="${BASH_SOURCE[0]:-}"
 TARGET_ROOT="${MIXTAP3_TARGET_ROOT:-/mnt}"
 # Root partition of the new system, when the OS install script reports it.
 OS_ROOT_DEVICE=""
@@ -70,7 +93,7 @@ Environment:
   MIXTAP3_REPO_URL       Git remote                (default: GitHub)
   MIXTAP3_REF            Branch or tag to install  (default: trunk)
   MIXTAP3_OS_INSTALL     1 = clean OS install first, 0 = never ask
-  MIXTAP3_OS_SCRIPT_URL  OS install script (a gist URL or raw URL)
+  MIXTAP3_OS_SCRIPT_URL  Another OS install script instead of os/cachyos-install.sh
   MIXTAP3_TARGET_ROOT    Where the new system is mounted (default: /mnt)
   MIXTAP3_TARGET_USER    User of the new system to install Mixtap3 for
 
@@ -214,8 +237,32 @@ check_os_network() {
   die "connect to the network (nmcli device wifi connect <ssid> --ask, or iwctl) and run the bootstrap again"
 }
 
-# Can the OS install script be chained to this bootstrap? The CachyOS TUI
-# installer can be sourced without running (its main is guarded), which lets
+# Which OS install script to use: "local <path>" for the one of this checkout,
+# "url <url>" for a script to download (the custom MIXTAP3_OS_SCRIPT_URL, or the
+# repository's at $REF when this bootstrap does not run from a checkout).
+os_script_choice() {
+  local dir
+  if [ -n "$OS_SCRIPT_URL" ]; then
+    printf 'url %s\n' "$(raw_script_url "$OS_SCRIPT_URL")"
+    return 0
+  fi
+  if [ -n "$SELF" ] && [ -f "$SELF" ]; then
+    dir="$(cd "$(dirname "$SELF")" && pwd)"
+    if [ -f "$dir/os/cachyos-install.sh" ]; then
+      printf 'local %s\n' "$dir/os/cachyos-install.sh"
+      return 0
+    fi
+  fi
+  printf 'url %s\n' "$DEFAULT_OS_SCRIPT_URL"
+}
+
+# Does the script speak the CACHYOS_* interface (see the top of this file)?
+os_script_has_interface() {
+  grep -q 'CACHYOS_ROOT_FILE' "$1" && grep -q 'CACHYOS_NO_REBOOT' "$1"
+}
+
+# Can a custom OS install script be chained to this bootstrap? The older CachyOS
+# TUI installer can be sourced without running (its main is guarded), which lets
 # its own reboot be skipped and its root partition be read back.
 os_script_chains() {
   # shellcheck disable=SC2016 # the line is matched literally
@@ -223,11 +270,10 @@ os_script_chains() {
     grep -q '^root_dev()' "$1" && grep -q '^ui_yesno()' "$1" && grep -q '^ui_msg()' "$1"
 }
 
-# Runs the CachyOS TUI installer with these changes: the one-shot network probe
-# of its older revisions (a single HEAD request) is skipped, since the
-# bootstrap has just checked the mirrors with retries, and when it finishes it writes its root partition to a file instead of offering
-# to reboot, so Mixtap3 can be installed before the reboot. Everything else is
-# the script as it is.
+# Only for custom scripts without the CACHYOS_* interface: runs the script with
+# its reboot skipped and, when it finishes, writes its root partition to a file
+# (a function override that catches its final dialog), so Mixtap3 can be
+# installed before the reboot. Everything else is the script as it is.
 write_os_runner() {
   cat >"$1" <<'RUNNER'
 script=$1
@@ -255,52 +301,57 @@ main "$@"
 RUNNER
 }
 
-# Run a script as root, reading the terminal even when the bootstrap itself
+# Run a command as root, reading the terminal even when the bootstrap itself
 # comes from a pipe.
 run_as_root_on_tty() {
   if have_tty; then
-    as_root bash "$@" </dev/tty
+    as_root "$@" </dev/tty
   else
-    as_root bash "$@"
+    as_root "$@"
   fi
 }
 
 run_os_install() {
-  local url script dir sum runner root_file
-  command -v curl >/dev/null 2>&1 || die "curl is needed to download the OS install script"
-  url="$OS_SCRIPT_URL"
-  if [ -z "$url" ]; then
-    url="$(ask_value "URL of the CachyOS install script (gist or raw URL):")" || true
-  fi
-  [ -n "$url" ] || die "no OS install script URL; set MIXTAP3_OS_SCRIPT_URL"
-  url="$(raw_script_url "$url")"
-
+  local kind location dir script runner root_file sum var
+  local -a envs
   dir="$(mktemp -d /tmp/mixtap3-os.XXXXXX)"
-  script="$dir/install-os.sh"
-  info "Downloading the OS install script from $url..."
-  curl -fsSL --retry 3 -o "$script" "$url" || die "could not download $url"
-  bash -n "$script" || die "the downloaded OS install script is not a valid bash script"
-  sum="$(sha256sum "$script" | cut -d' ' -f1)"
-  info "Script SHA-256: $sum"
-  if [ "$url" = "$DEFAULT_OS_SCRIPT_URL" ] && [ "$sum" != "$DEFAULT_OS_SCRIPT_SHA256" ]; then
-    die "the OS install script does not match the expected SHA-256; not running it"
+  root_file="$dir/root-device"
+  read -r kind location < <(os_script_choice)
+  if [ "$kind" = local ]; then
+    script="$location"
+    info "Using the CachyOS installer of this checkout: $script"
+  else
+    command -v curl >/dev/null 2>&1 || die "curl is needed to download the OS install script"
+    script="$dir/install-os.sh"
+    info "Downloading the OS install script from $location..."
+    curl -fsSL --retry 3 -o "$script" "$location" || die "could not download $location"
+    sum="$(sha256sum "$script" | cut -d' ' -f1)"
+    info "Script SHA-256: $sum"
   fi
+  bash -n "$script" || die "the OS install script is not a valid bash script"
   ask "Run the CachyOS install script now? It can erase the disk you choose in it." y ||
     die "OS install cancelled"
   check_os_network
 
   info "Starting the CachyOS install script..."
-  if os_script_chains "$script"; then
-    runner="$dir/run-os.sh"
-    root_file="$dir/root-device"
-    write_os_runner "$runner"
-    run_as_root_on_tty "$runner" "$script" "$root_file" || die "the OS install script failed"
+  if os_script_has_interface "$script"; then
+    envs=(CACHYOS_NO_REBOOT=1 "CACHYOS_ROOT_FILE=$root_file" CACHYOS_SKIP_NET_CHECK=1)
+    for var in COLORTERM NO_COLOR OARPY_UI OARPY_PLAIN OARPY_COLOR; do
+      [ -n "${!var:-}" ] && envs+=("$var=${!var}")
+    done
+    run_as_root_on_tty env "${envs[@]}" bash "$script" || die "the OS install script failed"
     # It exits successfully when cancelled too; only a finished install
     # reports its root partition.
     OS_ROOT_DEVICE="$(cat "$root_file" 2>/dev/null || true)"
     [ -n "$OS_ROOT_DEVICE" ] || die "the operating system was not installed"
+  elif os_script_chains "$script"; then
+    runner="$dir/run-os.sh"
+    write_os_runner "$runner"
+    run_as_root_on_tty bash "$runner" "$script" "$root_file" || die "the OS install script failed"
+    OS_ROOT_DEVICE="$(cat "$root_file" 2>/dev/null || true)"
+    [ -n "$OS_ROOT_DEVICE" ] || die "the operating system was not installed"
   else
-    run_as_root_on_tty "$script" || die "the OS install script failed"
+    run_as_root_on_tty bash "$script" || die "the OS install script failed"
   fi
   rm -rf "$dir"
   info "Operating system installed."
@@ -433,6 +484,11 @@ os_install_flow() {
   fi
   exit 0
 }
+
+# Sourced from a file (the tests do it): stop after the definitions.
+if [ -n "$SELF" ] && [ "$SELF" != "$0" ]; then
+  return 0
+fi
 
 # ── arguments ────────────────────────────────────────────────────────────────
 os_install="${MIXTAP3_OS_INSTALL:-}"

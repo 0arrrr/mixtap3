@@ -50,7 +50,7 @@ def _store_color(path, color):
 
 
 def apply(home, colors):
-    """Push the accent to the Tuya lights without blocking the theme run.
+    """Push the accent (or its complement) to the Tuya lights without blocking the theme run.
 
     Never raises: a missing config, an unplugged lamp or a missing tinytuya
     must not affect the other appliers.
@@ -65,7 +65,12 @@ def apply(home, colors):
             isinstance(d, dict) and d.get("type") == "light" for d in devices or []
         ):
             return
-        accent = sanitize_color(colors["accent"])
+        mode = config.get("sync_mode", "wallpaper")
+        if mode == "custom":
+            # A fixed colour is applied when it is chosen; themes leave it alone.
+            return
+        key = "accentComplementary" if mode == "complementary" else "accent"
+        accent = sanitize_color(colors[key])
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
             return
         try:

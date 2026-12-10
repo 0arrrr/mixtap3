@@ -174,6 +174,7 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     configure_ddc(&ctx, &manifest, &disabled);
     configure_battery(&ctx, &manifest, &disabled, args.no_packages, &helper);
     configure_hwcontrol(&ctx, &manifest, &disabled, args.no_packages, &helper);
+    configure_tuya(&ctx, &manifest, &disabled, args.no_packages);
 
     ctx.section("Dotfiles");
     backup_dotfiles(&ctx, &manifest, &disabled)?;
@@ -1154,6 +1155,164 @@ pub(crate) fn configure_hwcontrol(
                 "Could not enable {HWCONTROL_USER_UNIT}. Run: systemctl --user enable --now {HWCONTROL_USER_UNIT}"
             ));
         }
+    }
+}
+
+/// System unit that turns the Tuya lights off at poweroff, reboot and halt.
+const TUYA_SHUTDOWN_UNIT: &str = "mixtap3-tuya-shutdown.service";
+const TUYA_SHUTDOWN_UNIT_PATH: &str = "/etc/systemd/system/mixtap3-tuya-shutdown.service";
+
+/// Where the Tuya login helper keeps its Python environment with the
+/// device sharing SDK (the SDK is not packaged for Arch).
+const TUYA_SDK_VENV: &str = ".local/share/mixtap3/tuya-sdk";
+
+/// Build the system unit that runs `mixtap3_tuya.py shutdown-hook` when
+/// the machine stops. It is a oneshot that stays active, so systemd runs
+/// ExecStop at shutdown; ordering after the network keeps the network up
+/// until the lights are off. `%h` in a system unit is root's home, not the
+/// User= home, so the helper path is written out in full. The path is
+/// double-quoted for systemd, so a home with spaces still works. The unit
+/// is ordered after D-Bus as well, so `systemctl` can still reach the bus
+/// while ExecStop runs.
+fn tuya_shutdown_unit(user: &str, helper_path: &Path) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Mixtap3: turn the Tuya lights off at shutdown\n\
+         Wants=network-online.target\n\
+         After=network-online.target NetworkManager.service dbus.service dbus.socket\n\
+         \n\
+         [Service]\n\
+         Type=oneshot\n\
+         RemainAfterExit=yes\n\
+         User={user}\n\
+         ExecStart=/bin/true\n\
+         ExecStop=/usr/bin/python3 \"{}\" shutdown-hook\n\
+         TimeoutStopSec=15\n\
+         \n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        systemd_quote(&helper_path.display().to_string())
+    )
+}
+
+/// Escape a string for use inside double quotes in a systemd unit.
+fn systemd_quote(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%")
+}
+
+/// True when the venv exists but its interpreter no longer runs (for
+/// example after a Python upgrade), so it has to be recreated.
+fn tuya_venv_broken(venv: &Path) -> bool {
+    venv.is_dir()
+        && !Command::new(venv.join("bin/python"))
+            .args(["-c", "pass"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+}
+
+/// The commands that create or refresh the SDK virtual environment;
+/// `clear` rebuilds a broken one.
+fn tuya_venv_commands(venv: &Path, clear: bool) -> Vec<(String, Vec<String>)> {
+    let venv_arg = venv.display().to_string();
+    let mut create = strs(["-m", "venv"]);
+    if clear {
+        create.push("--clear".to_string());
+    }
+    create.push("--system-site-packages".to_string());
+    create.push(venv_arg.clone());
+    vec![
+        ("python3".to_string(), create),
+        (
+            format!("{venv_arg}/bin/pip"),
+            strs([
+                "install",
+                "--upgrade",
+                "--disable-pip-version-check",
+                "tuya-device-sharing-sdk",
+                "qrcode",
+            ]),
+        ),
+    ]
+}
+
+/// Tuya devices: the login environment and the lights-off-at-shutdown
+/// unit. Everything here is optional, so failures only warn.
+pub(crate) fn configure_tuya(
+    ctx: &Ctx,
+    manifest: &Manifest,
+    disabled: &BTreeSet<String>,
+    no_packages: bool,
+) {
+    if !enabled(manifest, disabled, "tuya") {
+        if Path::new(TUYA_SHUTDOWN_UNIT_PATH).exists() {
+            ctx.info("Removing the Tuya shutdown service (tuya component disabled).");
+            if !ctx.chroot {
+                let _ = ctx.run(
+                    "sudo",
+                    &strs(["systemctl", "disable", "--now", TUYA_SHUTDOWN_UNIT]),
+                );
+            } else {
+                let _ = ctx.run("sudo", &strs(["systemctl", "disable", TUYA_SHUTDOWN_UNIT]));
+            }
+            if ctx.run("sudo", &strs(["rm", "-f", TUYA_SHUTDOWN_UNIT_PATH])) {
+                let _ = ctx.run("sudo", &strs(["systemctl", "daemon-reload"]));
+            } else {
+                ctx.warn("Could not remove the Tuya shutdown service.");
+            }
+        }
+        return;
+    }
+
+    ctx.info("Configuring Tuya devices (login environment, lights off at shutdown)...");
+
+    if no_packages {
+        ctx.info("Skipping the Tuya login environment (--no-packages); the shell sets it up on first use.");
+    } else {
+        let venv = ctx.home.join(TUYA_SDK_VENV);
+        let mut ok = true;
+        for (program, args) in tuya_venv_commands(&venv, tuya_venv_broken(&venv)) {
+            if !ctx.run(&program, &args) {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            ctx.ok("Tuya login environment ready.");
+        } else {
+            ctx.warn("Could not prepare the Tuya login environment; the shell will retry when you log in to Smart Life.");
+        }
+    }
+
+    let helper_path = ctx
+        .home
+        .join(".config/quickshell/Scripts/tuya/mixtap3_tuya.py");
+    let unit = tuya_shutdown_unit(&ctx.user, &helper_path);
+    if !ctx.write_root_file(TUYA_SHUTDOWN_UNIT_PATH, &unit, "0644") {
+        ctx.warn(
+            "Could not install the Tuya shutdown service. Lights will not turn off at shutdown.",
+        );
+        return;
+    }
+    let _ = ctx.run("sudo", &strs(["systemctl", "daemon-reload"]));
+    let enable: &[&str] = if ctx.chroot {
+        &["systemctl", "enable", TUYA_SHUTDOWN_UNIT]
+    } else {
+        &["systemctl", "enable", "--now", TUYA_SHUTDOWN_UNIT]
+    };
+    let enable: Vec<String> = enable.iter().map(|part| part.to_string()).collect();
+    if ctx.run("sudo", &enable) {
+        ctx.ok("Tuya lights will turn off at shutdown.");
+    } else {
+        ctx.warn(&format!(
+            "Could not enable {TUYA_SHUTDOWN_UNIT}. Run: sudo systemctl enable --now {TUYA_SHUTDOWN_UNIT}"
+        ));
     }
 }
 
@@ -2531,6 +2690,87 @@ mod tests {
         let unit = hwcontrol_server_unit();
         assert!(unit.contains("ExecStart=/usr/bin/openrgb --server\n"));
         assert!(unit.contains("Restart=on-failure"));
+    }
+
+    #[test]
+    fn tuya_shutdown_unit_runs_the_hook_as_the_user_before_the_network_stops() {
+        let unit = tuya_shutdown_unit(
+            "alice",
+            Path::new("/home/alice/.config/quickshell/Scripts/tuya/mixtap3_tuya.py"),
+        );
+        assert!(unit.contains("User=alice\n"));
+        assert!(unit.contains("RemainAfterExit=yes\n"));
+        assert!(unit.contains(
+            "ExecStop=/usr/bin/python3 \"/home/alice/.config/quickshell/Scripts/tuya/mixtap3_tuya.py\" shutdown-hook\n"
+        ));
+        assert!(unit.contains(
+            "After=network-online.target NetworkManager.service dbus.service dbus.socket\n"
+        ));
+        assert!(unit.contains("WantedBy=multi-user.target"));
+        assert!(
+            !unit.contains("%h"),
+            "%h is root's home in a system unit: {unit:?}"
+        );
+    }
+
+    #[test]
+    fn tuya_shutdown_unit_quotes_a_path_with_spaces() {
+        let unit = tuya_shutdown_unit("bob", Path::new("/home/bob smith/x\"y%z/mixtap3_tuya.py"));
+        assert!(
+            unit.contains(
+                "ExecStop=/usr/bin/python3 \"/home/bob smith/x\\\"y%%z/mixtap3_tuya.py\" shutdown-hook\n"
+            ),
+            "{unit:?}"
+        );
+    }
+
+    #[test]
+    fn tuya_venv_is_recreated_when_broken() {
+        let venv = Path::new("/home/a/.local/share/mixtap3/tuya-sdk");
+        let plain = tuya_venv_commands(venv, false);
+        assert!(!plain[0].1.contains(&"--clear".to_string()));
+        let cleared = tuya_venv_commands(venv, true);
+        assert_eq!(
+            cleared[0].1,
+            strs([
+                "-m",
+                "venv",
+                "--clear",
+                "--system-site-packages",
+                "/home/a/.local/share/mixtap3/tuya-sdk"
+            ])
+        );
+        assert!(!tuya_venv_broken(Path::new("/nonexistent/tuya-sdk")));
+        let dir = temp_dir("tuya-venv").expect("temp dir");
+        assert!(
+            tuya_venv_broken(dir.path()),
+            "a dir without python is broken"
+        );
+    }
+
+    #[test]
+    fn tuya_venv_commands_are_argument_arrays() {
+        let commands =
+            tuya_venv_commands(Path::new("/home/a/.local/share/mixtap3/tuya-sdk"), false);
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0].0, "python3");
+        assert_eq!(
+            commands[0].1,
+            strs([
+                "-m",
+                "venv",
+                "--system-site-packages",
+                "/home/a/.local/share/mixtap3/tuya-sdk"
+            ])
+        );
+        assert_eq!(
+            commands[1].0,
+            "/home/a/.local/share/mixtap3/tuya-sdk/bin/pip"
+        );
+        assert!(commands[1]
+            .1
+            .contains(&"tuya-device-sharing-sdk".to_string()));
+        assert!(commands[1].1.contains(&"qrcode".to_string()));
     }
 
     #[test]

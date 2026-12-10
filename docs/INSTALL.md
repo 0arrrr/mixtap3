@@ -73,17 +73,17 @@ Boot the CachyOS live ISO, connect to the network and run the one-command
 install. The bootstrap detects the live ISO and asks:
 
 1. **Do a clean install of the operating system (CachyOS) first?** It
-   downloads the minimal CachyOS TUI installer
-   ([`cachyos-tui-install.sh`](https://gist.github.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae)),
-   pinned to a revision and checked against its SHA-256, asks for
-   confirmation, checks that the CachyOS mirrors are reachable and runs it.
-   The network check retries for a few seconds, tries several mirrors and
-   IPv4 alone, and when it fails it says why (DNS, timeout, TLS or the clock,
-   no default route) instead of stopping at a generic error. In it you partition by hand (for example `/` on
-   an NVMe and `/home` on an HDD), pick the kernel, the CachyOS repos for your
-   CPU, the bootloader, the optional packages, the locale and the user. Its
-   own "reboot now?" question is skipped so that Mixtap3 can come next.
-   `MIXTAP3_OS_SCRIPT_URL` runs another script instead (a gist page URL works).
+   runs [`os/cachyos-install.sh`](../os/cachyos-install.sh), the oarpy CachyOS
+   installer of this repository (the copy next to the bootstrap when it runs
+   from a checkout, otherwise the one at `MIXTAP3_REF`, downloaded: the same
+   trust as the bootstrap itself: there is no pinned hash; a fork's
+   `MIXTAP3_REPO_URL` on github.com makes it fetch the fork's script). It asks for confirmation, checks that the
+   CachyOS mirrors are reachable and starts it. The network check retries for a
+   few seconds, tries several mirrors and IPv4 alone, and when it fails it
+   says why (DNS, timeout, TLS or the clock, no default route) instead of
+   stopping at a generic error. Its reboot question is skipped so that Mixtap3
+   can come next. `MIXTAP3_OS_SCRIPT_URL` runs another script instead (a gist
+   page URL works). See [The CachyOS installer](#the-cachyos-installer) below.
 2. **Install Mixtap3 into the new system now, without rebooting?** The
    bootstrap mounts the new system at `/mnt` (`MIXTAP3_TARGET_ROOT`) from the
    root partition the installer used and the system's own fstab (btrfs
@@ -102,6 +102,61 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/oarpy/mixtap3/trunk/boot
 ```
 
 Pass `--no-os-install` (or `MIXTAP3_OS_INSTALL=0`) to never be asked.
+
+### The CachyOS installer
+
+`os/cachyos-install.sh` is a single self-contained bash file (it also works
+downloaded on its own: `sudo bash cachyos-install.sh`). Its interface is in
+Spanish.
+
+- **Main menu**, in the spirit of archinstall: it lists every section with its
+  current value (disks and partitions, system and kernel, optional packages,
+  language and time zone, users) and you enter them in any order. **Instalar**
+  is only accepted when the plan is valid (a root partition, an EFI partition
+  on UEFI, the GRUB disk on BIOS, a user); otherwise the missing pieces are
+  listed. Partitioning is manual (`cfdisk`), so `/` can be on an NVMe and
+  `/home` on an HDD. Every screen starts with a small oarpy logo, the installer
+  name and a breadcrumb.
+- **Interface**: [gum](https://github.com/charmbracelet/gum) when it is there;
+  on the live ISO it tries to install it quietly (`pacman -Sy gum`, only with
+  the network up and never in a dry run). Without gum it falls back to
+  whiptail, then dialog. `OARPY_UI=gum|whiptail|dialog` forces one. It works on
+  the Linux console (16 colours) and in graphical terminals (truecolor).
+- **Install screen**: once you confirm, the command output goes to
+  `/tmp/cachyos-tui-install.log` and the screen shows the oarpy avatar as
+  half-block pixel art next to a big `OARPY` wordmark, a progress bar, the
+  current step and the last log line. Logo and wordmark start dim and fill with
+  colour from left to right as the install advances (truecolor, a 256-colour
+  grayscale ramp or 16 colours depending on the terminal). It redraws when the
+  window is resized and restores the terminal on exit, error or Ctrl-C. If the
+  install fails it shows the last lines of the log and its path. It is skipped
+  (plain output) on small terminals, `TERM=dumb`, `NO_COLOR`, without a TTY,
+  with `OARPY_PLAIN=1`, `--plain`/`--verbose` and in `--dry-run`.
+- `--dry-run` shows what would run without touching anything;
+  `--splash-preview 500` draws one frame of the install screen at 50 %
+  (`OARPY_COLS`, `OARPY_ROWS` and `OARPY_COLOR=truecolor|256|16|none` set the
+  size and colours).
+
+The bootstrap drives it through three environment variables, which you can use
+too: `CACHYOS_NO_REBOOT=1` (do not offer a reboot, because Mixtap3 comes
+next), `CACHYOS_ROOT_FILE=<path>` (write the root partition there when the
+install finishes, so the bootstrap can mount it) and `CACHYOS_SKIP_NET_CHECK=1`
+(the caller already checked the network).
+
+#### Changing the logo
+
+The logo is embedded in the script as grayscale levels (one hex digit per
+pixel). Regenerate it from any image with the helper, which needs Pillow:
+
+```bash
+python3 -I os/tools/make-logo.py avatar.png --preview        # ASCII preview
+python3 -I os/tools/make-logo.py avatar.png --crop 32,40,224,232 --size 32 \
+  --patch os/cachyos-install.sh                              # rewrite the block
+bash os/cachyos-install.sh --splash-preview 500              # see it
+```
+
+`--size` is the width and height in pixels (a multiple of 8; 32 gives 32
+columns by 16 rows); `--crop left,top,right,bottom` picks the part of the image.
 
 ### What you see during the install
 
