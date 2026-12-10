@@ -12,7 +12,6 @@ Item {
     property var activeWidgetsList: []
     readonly property bool isFocusWidgetOpen: isWidgetOpen("launcher") || isWidgetOpen("clipboard") || isWidgetOpen("wallpaper") || isWidgetOpen("powerMenu") || isWidgetOpen("screenshot")
     property int pendingSettingsTab: -1
-    property var launcherApps: []
     property bool socketsCleaned: true
     property real islandWidth: 180
     property real islandHeight: Constants.islandBarHeight
@@ -30,7 +29,7 @@ Item {
     property real activeNotificationWidth: 0
     property real activeNotificationHeight: 0
     readonly property var focusWidgets: ["launcher", "clipboard", "wallpaper", "screenshot", "powerMenu"]
-    readonly property var standaloneWindows: ["mixtap3_settings", "mixtap3_keybinds", "packagemanager", "pomodoro"]
+    readonly property var standaloneWindows: ["mixtap3_settings", "mixtap3_keybinds", "packagemanager", "pomodoro", "smarthome"]
     readonly property int activeTrayIndex: {
         if (!activeWidget || !activeWidget.startsWith("systemTray_"))
             return -1;

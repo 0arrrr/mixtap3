@@ -16,14 +16,18 @@ troubleshooting).
 
 ## How to work: the right model for each piece
 
-The main session is `mixtap3-orchestrator` on **Opus**: it thinks, plans and
-judges, and delegates the rest (see the `mixtap3-orchestration` skill):
+The main session is `mixtap3-orchestrator` on the strongest model: it
+thinks, plans and judges, and delegates the rest (see the
+`mixtap3-orchestration` skill). Each agent runs on the model tier its
+harness assigns: the strongest model plans and analyses, a capable
+mid-tier model builds and reviews, and the fastest, cheapest model
+only explores and runs commands:
 
-- design, hard debugging, risky decisions -> `mixtap3-architect` (Opus)
-- writing or changing code, tests, docs -> `mixtap3-coder` (Sonnet)
-- reviewing a change -> `mixtap3-reviewer` (Sonnet)
-- finding and reading files, summarising logs -> `mixtap3-scout` (Haiku)
-- running commands, tests, formatters, trivial edits -> `mixtap3-runner` (Haiku)
+- design, hard debugging, risky decisions -> `mixtap3-architect`
+- writing or changing code, tests, docs -> `mixtap3-coder`
+- reviewing a change -> `mixtap3-reviewer`
+- finding and reading files, summarising logs -> `mixtap3-scout`
+- running commands, tests, formatters, trivial edits -> `mixtap3-runner`
 
 Give every subagent a complete brief (goal, files, constraints, how to verify)
 and never report success without seeing the evidence.

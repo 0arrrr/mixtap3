@@ -46,13 +46,27 @@ const BLOCK_BEGIN: &str =
 const BLOCK_END: &str = "<!-- mixtap3:end -->";
 
 /// Model ids OpenCode uses for the Claude aliases in the agent files.
+///
+/// OpenCode gets the free OpenCode models, tiered by task quality:
+/// the strongest free model plans and does deep analysis (opus), a
+/// fast-but-capable one writes and reviews code (sonnet), and the
+/// lightest one only explores and runs commands (haiku). No paid
+/// Anthropic models are required to use the kit with OpenCode.
 fn opencode_model(alias: &str) -> Option<&'static str> {
     match alias {
-        "opus" => Some("anthropic/claude-opus-5-5"),
-        "sonnet" => Some("anthropic/claude-sonnet-5-5"),
-        "haiku" => Some("anthropic/claude-haiku-5-5"),
+        "opus" => Some("opencode/muse-ember-1.1-free"),
+        "sonnet" => Some("opencode/deepseek-v4.1-flash-free"),
+        "haiku" => Some("opencode/nemotron-3.5-lightning-free"),
         _ => None,
     }
+}
+
+/// Display names of the free models above, used to rewrite the tier
+/// names (Opus/Sonnet/Haiku) in agent descriptions for OpenCode.
+fn opencode_tier_names(text: &str) -> String {
+    text.replace("Opus", "Muse Ember 1.1 Free")
+        .replace("Sonnet", "DeepSeek V4.1 Flash Free")
+        .replace("Haiku", "Nemotron 3.5 Lightning Free")
 }
 
 pub(crate) fn selected(manifest: &Manifest, disabled: &BTreeSet<String>) -> Vec<&'static str> {
@@ -625,14 +639,16 @@ pub(crate) fn to_opencode_agent(content: &str) -> Option<String> {
     let mut out = String::from("---\n");
     out.push_str(&format!(
         "description: \"{}\"\n",
-        description.replace('\\', "\\\\").replace('"', "\\\"")
+        opencode_tier_names(description)
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
     ));
     out.push_str(&format!("mode: {mode}\n"));
     if let Some(model) = get("model").and_then(opencode_model) {
         out.push_str(&format!("model: {model}\n"));
     }
     out.push_str("---\n");
-    out.push_str(body);
+    out.push_str(&opencode_tier_names(body));
     Some(out)
 }
 
@@ -804,10 +820,14 @@ mod tests {
         let orchestrator =
             fs::read_to_string(opencode.join("agents/mixtap3-orchestrator.md")).expect("agent");
         assert!(orchestrator.contains("mode: primary"));
-        assert!(orchestrator.contains("model: anthropic/claude-opus-5-5"));
+        assert!(orchestrator.contains("model: opencode/muse-ember-1.1-free"));
         let runner = fs::read_to_string(opencode.join("agents/mixtap3-runner.md")).expect("agent");
         assert!(runner.contains("mode: subagent"));
-        assert!(runner.contains("model: anthropic/claude-haiku-5-5"));
+        assert!(runner.contains("model: opencode/nemotron-3.5-lightning-free"));
+        assert!(
+            !runner.contains("Haiku"),
+            "tier names are rewritten: {runner:?}"
+        );
         assert!(opencode.join("AGENTS.md").is_file());
         // The Claude kit already provides the skills, which OpenCode reads.
         assert!(!opencode.join("skills").exists());
@@ -851,15 +871,22 @@ mod tests {
     fn converts_agents_for_opencode() {
         let agent = "---\nname: mixtap3-coder\ndescription: Writes code: features, fixes\nmodel: sonnet\ntools: Read, Edit\ncolor: blue\n---\nYou write code.\n";
         let converted = to_opencode_agent(agent).expect("converted");
-        assert!(converted.starts_with("---\ndescription: \"Writes code: features, fixes\"\nmode: subagent\nmodel: anthropic/claude-sonnet-5-5\n---\n"));
+        assert!(converted.starts_with("---\ndescription: \"Writes code: features, fixes\"\nmode: subagent\nmodel: opencode/deepseek-v4.1-flash-free\n---\n"));
         assert!(converted.ends_with("You write code.\n"));
 
         let primary = agent
             .replace("mixtap3-coder", ORCHESTRATOR)
             .replace("sonnet", "opus");
         let converted = to_opencode_agent(&primary).expect("converted");
-        assert!(converted.contains("mode: primary\nmodel: anthropic/claude-opus-5-5\n"));
+        assert!(converted.contains("mode: primary\nmodel: opencode/muse-ember-1.1-free\n"));
         assert!(to_opencode_agent("no front matter").is_none());
+
+        // Tier names in descriptions/bodies become the free model names.
+        let scout = "---\nname: mixtap3-scout\ndescription: Fast exploration on Haiku\nmodel: haiku\n---\nYou are the scout on Haiku.\n";
+        let converted = to_opencode_agent(scout).expect("converted");
+        assert!(converted.contains("Fast exploration on Nemotron 3.5 Lightning Free"));
+        assert!(converted.contains("model: opencode/nemotron-3.5-lightning-free\n"));
+        assert!(!converted.contains("Haiku"));
     }
 
     #[test]

@@ -56,7 +56,7 @@ ids are ignored at runtime and reported by `validate`. Core ids are ignored.
 A component that is not listed is enabled. New components added upstream are
 therefore enabled by default and appear in the next interactive selection.
 
-Opt-in components (`opt` in the `core` column: Zen Browser and the AI agents)
+Opt-in components (`opt` in the `core` column: Zen Browser, the AI agents and Tuya devices)
 are the exception: they stay off until they are chosen, and the choice is
 saved as a `+id` line:
 
@@ -97,6 +97,19 @@ and updater.
 
 See [INSTALL.md](INSTALL.md) for the selector controls and common flows, and
 [ADVANCED.md](ADVANCED.md) for non-interactive flags and automation.
+
+The opt-in `hwcontrol` component (RGB & fans) has no paths of its own: its
+panel ships inside the `quickshell` component and is gated at runtime with
+`ComponentService.isEnabled("hwcontrol")`, while its installer step
+(`configure_hwcontrol`) enables `coolercontrold.service`, puts the user in
+the `i2c` group, loads the SuperIO fan driver when no motherboard fan
+controller is visible (probing with `coolercontrold detect --load`, then the
+`nct6687d-dkms-git` AUR driver for NCT6687-family chips), and installs two
+user units: `mixtap3-openrgb-server.service`, which keeps the OpenRGB SDK
+server running so panel commands autoconnect instead of re-detecting every
+device (~20 s per invocation without it), and `mixtap3-hwcontrol.service`,
+which re-applies saved RGB settings at login. Fan speeds themselves are
+persisted by the CoolerControl daemon.
 
 ## Runtime gating
 

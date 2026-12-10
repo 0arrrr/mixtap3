@@ -13,6 +13,7 @@ Item {
     required property string name
     required property string filePath
     required property string rawPath
+    required property string downloadUrl
     readonly property bool isCurrent: ListView.isCurrentItem || (targetView && targetView.currentIndex === index)
     readonly property bool isApplied: {
         let cur = WallpaperManager.currentWallpaper ? WallpaperManager.currentWallpaper.trim() : "";
@@ -177,7 +178,12 @@ Item {
 
             if (delegateRoot.selectorRoot) {
                 delegateRoot.selectorRoot.ensureVisible(delegateRoot.index);
-                delegateRoot.selectorRoot.setWallpaper(delegateRoot.rawPath);
+                delegateRoot.selectorRoot.setWallpaper({
+                    "name": delegateRoot.name,
+                    "filePath": delegateRoot.filePath,
+                    "rawPath": delegateRoot.rawPath,
+                    "downloadUrl": delegateRoot.downloadUrl
+                });
             }
         }
     }

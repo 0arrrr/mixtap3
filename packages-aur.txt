@@ -7,3 +7,4 @@ otf-geist
 zen-browser-bin
 claude-code
 claude-desktop
+python-tinytuya

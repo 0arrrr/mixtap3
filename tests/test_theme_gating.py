@@ -112,6 +112,62 @@ class CursorThemeNameTests(unittest.TestCase):
             self.assertIn(r'Bad\"Name\\With', content)
 
 
+class SddmCursorTests(unittest.TestCase):
+    """The cursor is mirrored into /etc/sddm.conf.d so the login screen
+    uses the same theme and size as the session."""
+
+    def test_cursor_is_mirrored_to_sddm_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            target = home / "sddm.conf.d" / "mixtap3-cursor.conf"
+
+            with mock.patch.object(apply_cursor.subprocess, "run"):
+                apply_cursor.apply_cursor(
+                    "Bibata-Modern-Ice",
+                    24,
+                    home=home,
+                    is_enabled=lambda _cid: True,
+                    sddm_conf=target,
+                )
+
+            self.assertEqual(
+                target.read_text(encoding="utf-8"),
+                "[Theme]\nCursorTheme=Bibata-Modern-Ice\nCursorSize=24\n",
+            )
+
+    def test_sddm_step_is_skipped_when_component_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            target = home / "sddm.conf.d" / "mixtap3-cursor.conf"
+
+            with mock.patch.object(apply_cursor.subprocess, "run"):
+                apply_cursor.apply_cursor(
+                    "Bibata-Modern-Ice",
+                    24,
+                    home=home,
+                    is_enabled=lambda cid: cid != "sddm",
+                    sddm_conf=target,
+                )
+
+            self.assertFalse(target.exists())
+
+    def test_invalid_theme_name_never_reaches_sddm_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            target = home / "sddm.conf.d" / "mixtap3-cursor.conf"
+
+            with mock.patch.object(apply_cursor.subprocess, "run"):
+                apply_cursor.apply_cursor(
+                    "Evil\nCurrent=foo",
+                    24,
+                    home=home,
+                    is_enabled=lambda _cid: True,
+                    sddm_conf=target,
+                )
+
+            self.assertFalse(target.exists())
+
+
 class FontGatingTests(unittest.TestCase):
     def _patch_updates(self):
         return mock.patch.multiple(

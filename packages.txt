@@ -1,5 +1,6 @@
 hyprland
 kitty
+openrgb
 openssh
 polkit-kde-agent
 qt5-wayland
@@ -15,6 +16,7 @@ bat
 bc
 btop
 cava
+coolercontrold
 eza
 fd
 fzf
@@ -61,6 +63,7 @@ wireplumber
 wl-clipboard
 wlsunset
 libmtp
+lm_sensors
 xclip
 xdg-desktop-portal-gtk
 zsh

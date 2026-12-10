@@ -578,6 +578,53 @@ fn check_desktop(disabled: &BTreeSet<String>, checks: &mut Vec<Check>) {
         }
     }
 
+    // hwcontrol is opt-in: only warn when the user actually turned it on
+    // (`+hwcontrol`), which the plain disabled-ids load does not apply.
+    let hwcontrol_opted_in = prefs::default_path()
+        .ok()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|content| prefs::parse_opted_in(&content).contains("hwcontrol"))
+        .unwrap_or(false);
+    if disabled.contains("hwcontrol") || !hwcontrol_opted_in {
+        checks.push(Check::new(
+            "hwcontrol",
+            Status::Ok,
+            "hwcontrol component disabled",
+        ));
+    } else {
+        let mut missing = Vec::new();
+        for binary in ["coolercontrold", "openrgb"] {
+            if process::which(binary).is_none() {
+                missing.push(binary);
+            }
+        }
+        let daemon_enabled = process::output(
+            "systemctl",
+            &["is-enabled", "--quiet", "coolercontrold.service"],
+        )
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+        if missing.is_empty() && daemon_enabled {
+            checks.push(Check::new(
+                "hwcontrol",
+                Status::Ok,
+                "coolercontrold and openrgb installed, daemon enabled",
+            ));
+        } else if missing.is_empty() {
+            checks.push(Check::new(
+                "hwcontrol",
+                Status::Warn,
+                "coolercontrold.service is not enabled; run `sudo systemctl enable --now coolercontrold.service`",
+            ));
+        } else {
+            checks.push(Check::new(
+                "hwcontrol",
+                Status::Warn,
+                format!("missing tools: {}", missing.join(", ")),
+            ));
+        }
+    }
+
     if disabled.contains("services") {
         checks.push(Check::new(
             "services",

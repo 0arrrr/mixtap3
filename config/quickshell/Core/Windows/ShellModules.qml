@@ -9,6 +9,7 @@ import qs.Modules.PackageManager
 import qs.Modules.PackageManager.Components
 import qs.Modules.Pomodoro
 import qs.Modules.Settings
+import qs.Modules.SmartHome
 import qs.Modules.WallpaperSelector
 
 Item {
@@ -147,6 +148,19 @@ Item {
 
         sourceComponent: Component {
             Pomodoro {
+            }
+
+        }
+
+    }
+
+    WidgetLoader {
+        widgetId: "smarthome"
+        exclusive: false
+        enabled: ComponentService.isOptInEnabled("tuya")
+
+        sourceComponent: Component {
+            SmartHome {
             }
 
         }

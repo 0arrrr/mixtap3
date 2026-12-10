@@ -140,6 +140,15 @@ Item {
                         isVisible: root.quickSettingsOpen
                     }
 
+                    HardwareControl {
+                        id: hardwareBtn
+
+                        Layout.fillWidth: true
+                        visible: ComponentService.isEnabled("hwcontrol")
+                        isVisible: root.quickSettingsOpen && visible
+                        onMenuClicked: root.activePageIndex = 3
+                    }
+
                 }
 
                 Card {
@@ -329,6 +338,61 @@ Item {
                 onRefreshRequested: {
                     btControl.scan();
                 }
+            }
+
+            Behavior on x {
+                enabled: root.quickSettingsOpen
+
+                NumberAnimation {
+                    duration: Constants.animNormal
+                    easing.type: Easing.OutCubic
+                }
+
+            }
+
+        }
+
+        ColumnLayout {
+            id: hardwarePage
+
+            spacing: Constants.sizeSm
+            width: parent.width
+            height: parent.height
+            x: root.activePageIndex === 3 ? 0 : parent.width
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Constants.sizeSm
+
+                SvgIconButton {
+                    icon: "chevron-left"
+                    iconSize: Constants.sizeLg
+                    flat: true
+                    onClicked: root.activePageIndex = 0
+                }
+
+                ThemedText {
+                    text: "Fans & RGB"
+                    customSize: Constants.sizeMd
+                    font.bold: true
+                    Layout.fillWidth: true
+                }
+
+                SvgIconButton {
+                    icon: "reload"
+                    iconSize: Constants.sizeMd
+                    flat: true
+                    onClicked: hardwarePanel.refresh()
+                }
+
+            }
+
+            HardwarePanel {
+                id: hardwarePanel
+
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                isVisible: root.quickSettingsOpen && root.activePageIndex === 3
             }
 
             Behavior on x {
