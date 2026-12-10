@@ -82,6 +82,12 @@ Item {
                 out.push(id);
 
         }
+        // "auto" is exclusive with the concrete modules; explicit ones win.
+        if (out.length > 1 && out.indexOf("auto") !== -1)
+            out = out.filter((id) => {
+            return id !== "auto";
+        });
+
         return out.length > 0 ? out : ["auto"];
     }
 
@@ -99,10 +105,16 @@ Item {
     function setIslandRightModuleEnabled(id, enabled) {
         let list = [...islandRightModules];
         let idx = list.indexOf(id);
-        if (enabled && idx === -1)
-            list.push(id);
-        else if (!enabled && idx !== -1)
+        if (enabled && idx === -1) {
+            if (id === "auto")
+                list = ["auto"];
+            else
+                list = list.filter((m) => {
+                return m !== "auto";
+            }).concat([id]);
+        } else if (!enabled && idx !== -1) {
             list.splice(idx, 1);
+        }
         islandRightModules = normalizeIslandRightModules(list);
     }
 

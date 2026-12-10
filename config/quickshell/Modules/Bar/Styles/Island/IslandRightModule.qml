@@ -111,9 +111,9 @@ Item {
         flat: true
     }
 
-    scale: moduleHover.hovered && root.clickable ? 1.1 : 1
+    opacity: (moduleHover.hovered && root.clickable) ? 1 : 0.8
 
-    Behavior on scale {
+    Behavior on opacity {
         NumberAnimation {
             duration: Constants.animFast
             easing.type: Easing.OutCubic
