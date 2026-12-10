@@ -99,9 +99,10 @@ tag. See [docs/ADVANCED.md](docs/ADVANCED.md#bootstrap-environment-variables).
 ### Clean install from the CachyOS live ISO
 
 Run the same command from the live ISO. The bootstrap first asks whether to do
-a clean install of the operating system: it downloads and runs the minimal
-CachyOS TUI installer (manual partitioning, kernel, CachyOS repos for your
-CPU, bootloader and user; `--os-install` skips the question). When it finishes, it offers to install Mixtap3 into the new system
+a clean install of the operating system: it runs `os/cachyos-install.sh`, a
+menu-driven CachyOS installer with the oarpy logo screen (manual partitioning,
+kernel, CachyOS repos for your CPU, bootloader and user; `--os-install` skips
+the question). When it finishes, it offers to install Mixtap3 into the new system
 right away, from the ISO through `arch-chroot`, so the first boot already lands
 on the Mixtap3 login screen. See [docs/INSTALL.md](docs/INSTALL.md#clean-install-from-the-live-iso).
 
