@@ -13,6 +13,7 @@ Item {
     id: root
 
     property var widget: null
+    property var pendingEntry: null
     property string searchText: ""
     property alias initialFocusItem: searchField
     property int visibleCards: 4
@@ -79,7 +80,7 @@ Item {
             let idx = wallView.currentIndex >= 0 ? wallView.currentIndex : 0;
             if (filteredModel.count > idx) {
                 let wall = filteredModel.get(idx);
-                setWallpaper(wall.rawPath);
+                setWallpaper(wall);
                 event.accepted = true;
             }
         } else if (event.key === Qt.Key_Escape) {
@@ -100,7 +101,8 @@ Item {
         query = query.toLowerCase();
         for (let i = 0; i < wallModel.count; i++) {
             let wall = wallModel.get(i);
-            if (wall.name.toLowerCase().includes(query))
+            let haystack = (wall.searchText && wall.searchText !== "") ? wall.searchText : wall.name;
+            if (haystack.toLowerCase().includes(query))
                 filteredModel.append(wall);
 
         }
@@ -124,19 +126,38 @@ Item {
             wallView.currentIndex = -1;
     }
 
-    function setWallpaper(targetPath) {
-        if (!targetPath)
-            return ;
-
-        let parts = targetPath.split('/');
-        let wallName = parts[parts.length - 1];
-        WallpaperManager.applyWallpaperWithSync(wallName, targetPath);
+    function closeSelector() {
         if (root.widget && root.widget.close !== undefined)
             root.widget.close();
         else if (root.widget && root.widget.isOpen !== undefined)
             root.widget.isOpen = false;
         else
             AppState.activeWidget = "";
+    }
+
+    function applyEntry(entry) {
+        let parts = entry.rawPath.split('/');
+        let wallName = parts[parts.length - 1];
+        WallpaperManager.applyWallpaperWithSync(wallName, entry.rawPath);
+        closeSelector();
+    }
+
+    // Entries come from Wallhalla: rawPath is the local destination under
+    // ~/Pictures/Wallpapers (where WallpaperManager expects the file on
+    // restart) and downloadUrl is the full-size variant to fetch first.
+    // Local fallback entries (offline) carry a plain path as downloadUrl
+    // and are applied directly.
+    function setWallpaper(entry) {
+        if (!entry || !entry.rawPath || downloadProc.running)
+            return ;
+
+        if (entry.downloadUrl && entry.downloadUrl.charAt(0) === "/") {
+            applyEntry(entry);
+            return ;
+        }
+        pendingEntry = entry;
+        downloadProc.command = ["python3", Quickshell.shellDir + "/Modules/WallpaperSelector/scripts/wallhalla.py", "download", entry.downloadUrl, entry.rawPath];
+        downloadProc.running = true;
     }
 
     function resetWallpaperSelector() {
@@ -186,7 +207,7 @@ Item {
 
         property var lines: []
 
-        command: ["bash", "-c", "find ~/Pictures/Wallpapers -maxdepth 2 -type f 2>/dev/null | grep -iE '\\.(jpg|jpeg|png|webp|gif)$'"]
+        command: ["python3", Quickshell.shellDir + "/Modules/WallpaperSelector/scripts/wallhalla.py", "list", "--section", "best"]
         onExited: function(exitCode) {
             let sortedLines = lines.sort(function(a, b) {
                 return a.name.localeCompare(b.name);
@@ -214,20 +235,45 @@ Item {
             onRead: function(data) {
                 let linesArr = data.split('\n');
                 for (let i = 0; i < linesArr.length; i++) {
-                    let rawPath = linesArr[i].trim();
-                    if (rawPath !== "") {
-                        let parts = rawPath.split('/');
-                        let fileName = parts[parts.length - 1];
-                        loadWallpapersProc.lines.push({
-                            "filePath": "file://" + rawPath,
-                            "rawPath": rawPath,
-                            "name": fileName
-                        });
-                    }
+                    let line = linesArr[i].trim();
+                    if (line === "")
+                        continue;
+
+                    // TSV: title, preview, download, dest_filename, search_text, res_label
+                    let f = line.split('\t');
+                    if (f.length < 4)
+                        continue;
+
+                    let title = f[0].trim();
+                    let preview = f[1].trim();
+                    let downloadUrl = f[2].trim();
+                    let destName = f[3].trim();
+                    let search = f.length > 4 ? f[4].trim() : title.toLowerCase();
+                    let resLabel = f.length > 5 ? f[5].trim() : "";
+                    let localPath = (downloadUrl.charAt(0) === "/") ? downloadUrl : (Quickshell.env("HOME") + "/Pictures/Wallpapers/" + destName);
+                    loadWallpapersProc.lines.push({
+                        "filePath": preview,
+                        "rawPath": localPath,
+                        "name": resLabel !== "" ? (title + " · " + resLabel) : title,
+                        "downloadUrl": downloadUrl,
+                        "searchText": search
+                    });
                 }
             }
         }
 
+    }
+
+    Process {
+        id: downloadProc
+
+        onExited: function(exitCode) {
+            let entry = root.pendingEntry;
+            root.pendingEntry = null;
+            if (exitCode === 0 && entry)
+                root.applyEntry(entry);
+
+        }
     }
 
     ColumnLayout {
@@ -252,7 +298,7 @@ Item {
             GhostEmptyState {
                 anchors.centerIn: parent
                 visible: filteredModel.count === 0 && !loadWallpapersProc.running
-                text: searchField.text === "" ? "No wallpapers in ~/Pictures/Wallpapers" : "No wallpapers found"
+                text: searchField.text === "" ? "Could not load wallpapers from Wallhalla" : "No wallpapers found"
                 isAnimating: visible
             }
 
@@ -303,6 +349,16 @@ Item {
 
             }
 
+            ThemedText {
+                anchors.bottom: parent.bottom
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: downloadProc.running
+                text: "Downloading…"
+                customSize: Constants.sizeSm
+                color: Theme.accent
+                z: 20
+            }
+
         }
 
         Item {
@@ -321,7 +377,7 @@ Item {
         parent: SettingsService.barConvexMode ? bottomSearchContainer : topSearchContainer
         anchors.fill: parent
         preferredHeight: 38
-        placeholderText: "Search wallpapers..."
+        placeholderText: "Search Wallhalla wallpapers..."
         customSize: Constants.sizeMd
         onSearchRequested: (text) => {
             return root.filterWallpapers(text);
