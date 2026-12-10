@@ -76,7 +76,8 @@ install. The bootstrap detects the live ISO and asks:
    runs [`os/cachyos-install.sh`](../os/cachyos-install.sh), the oarpy CachyOS
    installer of this repository (the copy next to the bootstrap when it runs
    from a checkout, otherwise the one at `MIXTAP3_REF`, downloaded: the same
-   trust as the bootstrap itself). It asks for confirmation, checks that the
+   trust as the bootstrap itself: there is no pinned hash; a fork's
+   `MIXTAP3_REPO_URL` on github.com makes it fetch the fork's script). It asks for confirmation, checks that the
    CachyOS mirrors are reachable and starts it. The network check retries for a
    few seconds, tries several mirrors and IPv4 alone, and when it fails it
    says why (DNS, timeout, TLS or the clock, no default route) instead of

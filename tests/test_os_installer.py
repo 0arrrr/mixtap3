@@ -374,7 +374,7 @@ exit "${FAKE_RC:-0}"
 
 class HubTests(unittest.TestCase):
     STUBS = r"""
-DRYRUN=1; UEFI=1; EXTRAS=(sudo)
+DRYRUN=1; UEFI=1; EXTRAS=(sudo); REPO_LEVEL=v3
 CALLS=$(mktemp); MENU=$(mktemp)
 printf '%s\n' install quit >"$MENU"
 ui_menu() {
@@ -432,6 +432,125 @@ trap 'cat "$CALLS"' EXIT
         self.assertIn("linux-cachyos · v3", lines[1])
         self.assertEqual(lines[2], "sudo nano")
         self.assertEqual(lines[3], "sin configurar")
+
+
+class StateSafetyTests(unittest.TestCase):
+    """Cancelling (Esc) inside a section must not blank the state, and BIOS needs GRUB."""
+
+    # ui_* stubs: answers come from FAKE_ANSWERS (one per call, then failure)
+    STUBS = r"""
+DRYRUN=1; UEFI=1
+ANS=$(mktemp); printf '%s\n' $FAKE_ANSWERS >"$ANS"
+pop() { local n; n=$(head -n1 "$ANS"); sed -i 1d "$ANS"; [[ -n $n && $n != FAIL ]] && { printf '%s\n' "$n"; return 0; }; return 1; }
+ui_menu() { pop; }
+ui_input() { pop; }
+ui_pass() { pop; }
+ui_checklist() { pop; }
+ui_msg() { echo "MSG $1" >&2; }
+ui_yesno() { return 1; }
+"""
+
+    def run_steps(self, answers, body):
+        return sourced(self.STUBS + body, env={"FAKE_ANSWERS": answers})
+
+    def test_bios_without_visiting_system_still_uses_grub(self):
+        result = sourced('UEFI=0; BOOTLOADER=systemd-boot; normalize_state; echo $BOOTLOADER')
+        self.assertEqual(result.stdout.strip(), "grub")
+        result = sourced('UEFI=1; BOOTLOADER=systemd-boot; normalize_state; echo $BOOTLOADER')
+        self.assertEqual(result.stdout.strip(), "systemd-boot")
+
+    def test_hub_problems_rejects_systemd_boot_on_bios(self):
+        result = sourced(
+            'DRYRUN=1; UEFI=0; BOOTLOADER=systemd-boot; USERNAME=u; USER_PASS=p; BIOS_DISK=/dev/x\n'
+            'validate_plan() { return 0; }; bios_disk_problem() { return 1; }\n'
+            'hub_problems; echo "rc=$?"'
+        )
+        self.assertIn("solo se puede usar GRUB", result.stdout)
+        self.assertIn("rc=1", result.stdout)
+
+    def test_hub_normalises_the_bootloader_before_installing(self):
+        result = sourced(
+            HubTests.STUBS + 'UEFI=0; BOOTLOADER=systemd-boot; trap \'echo "boot=$BOOTLOADER"; cat "$CALLS"\' EXIT\n'
+            'validate_plan() { return 0; }; USERNAME=u; USER_PASS=p; BIOS_DISK=/dev/x; bios_disk_problem() { return 1; }\n'
+            'root_dev() { echo /dev/x1; }\nhub'
+        )
+        self.assertIn("boot=grub", result.stdout)
+        self.assertIn("INSTALL", result.stdout)
+
+    def test_cancel_in_system_keeps_everything(self):
+        result = self.run_steps(
+            "linux-lts v3",  # kernel and repo answered, bootloader cancelled
+            'UEFI=1; KERNEL=linux-cachyos; REPO_LEVEL=znver4; BOOTLOADER=grub\n'
+            'step_system; echo "rc=$? $KERNEL $REPO_LEVEL $BOOTLOADER"',
+        )
+        self.assertIn("rc=1 linux-cachyos znver4 grub", result.stdout)
+
+    def test_cancel_in_users_keeps_the_previous_user(self):
+        result = self.run_steps(
+            "bob",  # name typed, password prompt cancelled
+            'USERNAME=ana; USER_PASS=old; ROOT_PASS=""\nstep_users; echo "rc=$? $USERNAME $USER_PASS"',
+        )
+        self.assertIn("rc=1 ana old", result.stdout)
+
+    def test_cancel_in_locale_keeps_the_previous_values(self):
+        result = self.run_steps(
+            "UTC en_US.UTF-8 us",  # zone, locales, keymap; hostname cancelled
+            'TZ_SEL=America/Lima; LOCALES=(es_AR.UTF-8); LANG_SEL=es_AR.UTF-8; KEYMAP=es; HOST_SEL=box\n'
+            'step_locale; echo "rc=$? $TZ_SEL ${LOCALES[*]} $LANG_SEL $KEYMAP $HOST_SEL"',
+        )
+        self.assertIn("rc=1 America/Lima es_AR.UTF-8 es_AR.UTF-8 es box", result.stdout)
+
+    def test_hub_problems_flags_empty_settings(self):
+        result = sourced(
+            'DRYRUN=1; UEFI=1; USERNAME=u; USER_PASS=p; validate_plan() { return 0; }\n'
+            'KERNEL=""; hub_problems; echo "rc=$?"'
+        )
+        self.assertIn("kernel", result.stdout)
+        self.assertIn("rc=1", result.stdout)
+        result = sourced(
+            'DRYRUN=1; UEFI=1; USERNAME=u; USER_PASS=p; validate_plan() { return 0; }\n'
+            'HOST_SEL=""; hub_problems; echo "rc=$?"'
+        )
+        self.assertIn("nombre del equipo", result.stdout)
+
+    def test_bios_disk_is_only_set_when_it_passes_the_gpt_check(self):
+        body = r"""
+UEFI=0; BIOS_DISK=""
+list_disks() { echo /dev/sdz; }; human() { echo 1G; }; disk_kind() { echo SSD; }; disk_model() { echo m; }
+root_dev() { echo /dev/sdz1; }
+lsblk() { case $* in *PTTYPE*) echo gpt ;; *PARTTYPE*) echo 0fc63daf-8483-4772-8e79-3d69d8477de4 ;; esac; }
+step_bios_disk; echo "rc=$? disk=[$BIOS_DISK]"
+bios_disk_problem /dev/sdz && echo PROBLEM
+BIOS_DISK=/dev/sdz; hub_problems_bios() { :; }
+validate_plan() { return 0; }; USERNAME=u; USER_PASS=p; BOOTLOADER=grub
+hub_problems; echo "hub rc=$?"
+"""
+        result = self.run_steps("/dev/sdz", body)
+        self.assertIn("rc=1 disk=[]", result.stdout)
+        self.assertIn("PROBLEM", result.stdout)
+        self.assertIn("BIOS boot", result.stdout)
+        self.assertIn("hub rc=1", result.stdout)
+
+    def test_changing_the_root_clears_the_grub_disk(self):
+        result = sourced(
+            'P_MP[/dev/a1]=/; P_FS[/dev/a1]=ext4; P_FMT[/dev/a1]=1; BIOS_DISK=/dev/a; unassign /dev/a1; echo "[$BIOS_DISK]"'
+        )
+        self.assertEqual(result.stdout.strip(), "[]")
+
+    def test_unchecking_networkmanager_warns_without_errors(self):
+        result = self.run_steps(
+            "sudo",
+            'EXTRAS=(networkmanager sudo); step_extras; echo "rc=$? ${EXTRAS[*]}"',
+        )
+        self.assertIn("MSG Sin red", result.stderr)
+        self.assertNotIn("command not found", result.stderr)
+        self.assertIn("rc=0 sudo", result.stdout)
+
+    def test_confirm_mentions_grub_on_bios(self):
+        result = sourced(
+            'UEFI=0; BIOS_DISK=/dev/vda; ui_msg() { echo "$2"; }; ui_input() { echo INSTALAR; }\nconfirm_install; echo "rc=$?"'
+        )
+        self.assertIn("GRUB se escribirá en el sector de arranque de /dev/vda", result.stdout)
 
 
 class InterfaceTests(unittest.TestCase):
@@ -534,6 +653,22 @@ class BootstrapTests(unittest.TestCase):
             self.choice(BOOTSTRAP, {"MIXTAP3_OS_SCRIPT_URL": "https://gist.github.com/me/abc123"}),
             "url https://gist.githubusercontent.com/me/abc123/raw",
         )
+
+    def test_fork_repo_url_selects_its_own_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lone = Path(tmp) / "bootstrap.sh"
+            shutil.copy(BOOTSTRAP, lone)
+            for url, repo in (
+                ("https://github.com/someone/mixtap3-fork.git", "someone/mixtap3-fork"),
+                ("git@github.com:other/thing", "other/thing"),
+                ("https://example.org/not/github.git", "oarpy/mixtap3"),
+                ("https://github.com/bad repo/x", "oarpy/mixtap3"),
+            ):
+                with self.subTest(url=url):
+                    self.assertEqual(
+                        self.choice(lone, {"MIXTAP3_REPO_URL": url, "MIXTAP3_REF": "dev"}),
+                        f"url https://raw.githubusercontent.com/{repo}/dev/os/cachyos-install.sh",
+                    )
 
     def test_pinned_gist_logic_is_gone(self):
         text = BOOTSTRAP.read_text(encoding="utf-8")

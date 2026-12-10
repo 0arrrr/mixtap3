@@ -62,6 +62,10 @@ SYNCED=0
 PKGS=()
 ORIG_ARGS=()
 
+# La consola Linux (TERM=linux) no tiene estos símbolos en su fuente.
+if [[ ${TERM:-} == linux ]]; then GL_ARROW=">"; GL_ELL="..."; GL_CROSS="x"
+else GL_ARROW="›"; GL_ELL="…"; GL_CROSS="✘"; fi
+
 # ---- utilidades -------------------------------------------------------------
 c_b=$'\e[1m'; c_c=$'\e[36m'; c_y=$'\e[33m'; c_r=$'\e[31m'; c_g=$'\e[32m'; c_0=$'\e[0m'
 # step() también avisa a la pantalla de instalación (a través de un archivo,
@@ -346,7 +350,7 @@ SPLASH_PHASES=(
   "Bootloader|7|25"
   "Limpieza|2|10"
 )
-SPLASH_STATE=""; SPLASH_PID=""; SPLASH_ON=0
+SPLASH_STATE=""; SPLASH_PID=""; SPLASH_ON=0; SPLASH_STTY=""
 SPIN_U=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏); SPIN_A=('|' '/' '-' '\')
 COLS=80; ROWS=25
 SP_PM=0; SP_PM_MAX=0; SP_TITLE="Preparando"; SP_ACT=""; SP_TICK=0; SP_ELAPSED=0
@@ -546,6 +550,8 @@ splash_start() {
   { exec 9>/dev/tty; } 2>/dev/null || { rm -f "$SPLASH_STATE"; SPLASH_STATE=""; return 1; }
   detect_colour; build_word; build_palette
   SP_IDX=-1; SP_PM_MAX=0; SP_SEEN=0; SP_END=""
+  SPLASH_STTY=$(stty -g </dev/tty 2>/dev/null) || SPLASH_STTY=""
+  stty -echo </dev/tty 2>/dev/null || true
   local alt='\e[?1049h'
   [[ ${TERM:-} == linux ]] && alt=''
   printf "${alt}"'\e[0m\e[?25l\e[2J' >&9
@@ -569,6 +575,8 @@ splash_stop() {
   [[ ${TERM:-} == linux ]] && alt='\e[2J\e[H'
   printf '\e[0m\e[?25h'"$alt" >&9 2>/dev/null
   exec 9>&-
+  [[ -n $SPLASH_STTY ]] && stty "$SPLASH_STTY" </dev/tty 2>/dev/null
+  SPLASH_STTY=""
   [[ -n $SPLASH_STATE ]] && rm -f "$SPLASH_STATE"
   SPLASH_STATE=""
 }
@@ -687,7 +695,7 @@ gum_wait() {
 }
 
 gum_height() {   # items -> altura de la lista en $GH
-  GH=$((ROWS - GUM_USED - 3)); ((GH > 18)) && GH=18; ((GH < 3)) && GH=3; (($1 < GH)) && GH=$1
+  GH=$((ROWS - GUM_USED - 5))   # el header y la ayuda de gum ocupan líneas; ((GH > 18)) && GH=18; ((GH < 3)) && GH=3; (($1 < GH)) && GH=$1
   return 0
 }
 
@@ -707,11 +715,11 @@ gum_yesno() { # titulo texto [defaultno]
 }
 gum_input() { # titulo texto [default]  -> stdout
   gum_open "$1" "$2"
-  gum input --prompt "› " --value "${3:-}" --width "$((W - 4))"
+  gum input --prompt "$GL_ARROW " --value "${3:-}" --width "$((W - 4))"
 }
 gum_pass() {  # titulo texto -> stdout
   gum_open "$1" "$2"
-  gum input --password --prompt "› " --width "$((W - 4))"
+  gum input --password --prompt "$GL_ARROW " --width "$((W - 4))"
 }
 
 # Convierte "tag desc ..." en los textos que se ven (disp) y las tags.
@@ -750,9 +758,9 @@ gum_menu() {  # titulo texto default tag desc [tag desc]...
   gum_height "${#G_TAGS[@]}"
   for i in "${!G_TAGS[@]}"; do [[ ${G_TAGS[i]} == "$def" ]] && sel=(--selected "${G_DISP[i]}"); done
   if ((${#G_TAGS[@]} > 30)); then
-    out=$(printf '%s\n' "${G_DISP[@]}" | gum filter --height "$GH" --placeholder "escribí para buscar" --indicator "› ") || return 1
+    out=$(printf '%s\n' "${G_DISP[@]}" | gum filter --height "$GH" --placeholder "escribí para buscar" --indicator "$GL_ARROW ") || return 1
   else
-    out=$(gum choose --height "$GH" --cursor "› " "${sel[@]}" "${G_DISP[@]}") || return 1
+    out=$(gum choose --header "" --height "$GH" --cursor "$GL_ARROW " "${sel[@]}" "${G_DISP[@]}") || return 1
   fi
   [[ -n $out ]] || return 1
   gum_tag_of "$out"
@@ -766,7 +774,7 @@ gum_checklist() { # titulo texto tag desc on|off ... -> una tag por línea
   for i in "${!G_TAGS[@]}"; do
     [[ ${G_ON[i]} == on ]] && pre+="${pre:+,}${G_DISP[i]}"
   done
-  out=$(gum choose --no-limit --height "$GH" --cursor "› " --cursor-prefix "[ ] " \
+  out=$(gum choose --header "" --no-limit --height "$GH" --cursor "$GL_ARROW " --cursor-prefix "[ ] " \
     --selected-prefix "[x] " --unselected-prefix "[ ] " ${pre:+--selected "$pre"} "${G_DISP[@]}") || return 1
   while IFS= read -r line; do
     [[ -n $line ]] && gum_tag_of "$line"
@@ -789,7 +797,7 @@ ui_textbox()   { case $UI_BACKEND in gum) gum_textbox "$@" ;; *) wt_textbox "$@"
 # Cambia las migas de pan: la cabecera de gum y el backtitle de whiptail.
 set_crumb() {
   CRUMB=$1
-  BACKTITLE="$BRAND v${VERSION}  ›  $1"
+  BACKTITLE="$BRAND v${VERSION}  ${GL_ARROW}  $1"
 }
 
 setup_theme() {
@@ -1015,7 +1023,7 @@ mount_opts() {
     *)        echo defaults ;;
   esac
 }
-unassign() { unset 'P_MP[$1]' 'P_FS[$1]' 'P_FMT[$1]'; }
+unassign() { [[ ${P_MP[$1]:-} == / ]] && BIOS_DISK=""; unset 'P_MP[$1]' 'P_FS[$1]' 'P_FMT[$1]'; }
 dev_with_mp() { local d; for d in "${!P_MP[@]}"; do [[ ${P_MP[$d]} == "$1" ]] && { echo "$d"; return 0; }; done; return 1; }
 root_dev() { dev_with_mp /; }
 esp_dev()  { ((UEFI)) && dev_with_mp /boot; }
@@ -1075,6 +1083,7 @@ assign_partition() {
   # un punto de montaje = una sola partición
   local prev; prev=$(dev_with_mp "$mp") && [[ $prev != "$dev" ]] && unassign "$prev"
   P_MP[$dev]=$mp; P_FS[$dev]=$fs; P_FMT[$dev]=$fmt
+  [[ $mp == / ]] && BIOS_DISK=""   # la raíz cambió: se vuelve a elegir el disco de GRUB
 }
 
 ask_fs() {
@@ -1098,6 +1107,7 @@ edit_disks() {
   command -v gdisk >/dev/null && titems+=(gdisk "gdisk (GPT)")
   if ((${#titems[@]} > 2)); then tool=$(ui_menu "Herramienta" "¿Con qué editor?" cfdisk "${titems[@]}") || return 0; fi
   clear
+  BIOS_DISK=""
   "$tool" "$sel"
   command -v partprobe >/dev/null && partprobe "$sel" 2>/dev/null
   udevadm settle 2>/dev/null
@@ -1146,13 +1156,25 @@ step_bios_disk() {   # solo BIOS
   mapfile -t disks < <(list_disks)
   def=$(disk_of "$(root_dev)")
   for d in "${disks[@]}"; do lines+=("$d" "$(printf '%7s  %-5s %s' "$(human "$d")" "$(disk_kind "$d")" "$(disk_model "$d")")"); done
-  BIOS_DISK=$(ui_menu "GRUB (BIOS)" "¿En qué disco instalo GRUB?\n(el que tu BIOS va a arrancar primero)" "$def" "${lines[@]}") || return 1
-  if [[ $(lsblk -ndo PTTYPE "$BIOS_DISK" | head -1) == gpt ]] &&
-     ! lsblk -lnpo PARTTYPE "$BIOS_DISK" | grep -qi '21686148-6449-6e6f-744e-656564454649'; then
-    ui_msg "Falta «BIOS boot»" "$BIOS_DISK usa GPT pero no tiene una partición «BIOS boot» (1 MiB).\n\nVolvé a cfdisk y creala (tipo: BIOS boot), o elegí un disco con tabla MBR (dos)."
+  local chosen problem
+  chosen=$(ui_menu "GRUB (BIOS)" "¿En qué disco instalo GRUB?\n(el que tu BIOS va a arrancar primero)" "$def" "${lines[@]}") || return 1
+  if problem=$(bios_disk_problem "$chosen"); then
+    ui_msg "Falta «BIOS boot»" "$problem\n\nVolvé a cfdisk y creala (tipo: BIOS boot), o elegí un disco con tabla MBR (dos)."
     return 1
   fi
+  BIOS_DISK=$chosen
   return 0
+}
+
+# Imprime el problema (y devuelve 0) si $1 no sirve para GRUB en BIOS: GPT sin
+# partición «BIOS boot». Devuelve 1 si está todo bien.
+bios_disk_problem() {
+  if [[ $(lsblk -ndo PTTYPE "$1" 2>/dev/null | head -1) == gpt ]] &&
+     ! lsblk -lnpo PARTTYPE "$1" 2>/dev/null | grep -qi '21686148-6449-6e6f-744e-656564454649'; then
+    printf '%s usa GPT pero no tiene una partición «BIOS boot» (1 MiB).' "$1"
+    return 0
+  fi
+  return 1
 }
 
 step_partition() {
@@ -1187,31 +1209,38 @@ step_partition() {
 
 # ---- configuración del sistema ---------------------------------------------
 step_system() {
-  local sel
+  local sel_kernel sel_repo sel_boot
   [[ -n $REPO_LEVEL ]] || REPO_LEVEL=$(detect_repo_level)
 
-  KERNEL=$(ui_menu "Kernel" "Elegí el kernel (se instala solo uno)." "$KERNEL" \
+  sel_kernel=$(ui_menu "Kernel" "Elegí el kernel (se instala solo uno)." "$KERNEL" \
     linux-cachyos      "CachyOS (BORE + optimizaciones)  [recomendado]" \
     linux-cachyos-lts  "CachyOS LTS" \
     linux-cachyos-eevdf "CachyOS con scheduler EEVDF" \
     linux              "Arch estándar" \
     linux-lts          "Arch LTS") || return 1
+  [[ -n $sel_kernel ]] || return 1
 
-  REPO_LEVEL=$(ui_menu "Repos de CachyOS" "Detecté tu CPU como: $(detect_repo_level)\n\nLos repos optimizados van ARRIBA de core/extra y dan paquetes compilados para tu CPU. Si instalás para otra máquina, cambialo." "$REPO_LEVEL" \
+  sel_repo=$(ui_menu "Repos de CachyOS" "Detecté tu CPU como: $(detect_repo_level)\n\nLos repos optimizados van ARRIBA de core/extra y dan paquetes compilados para tu CPU. Si instalás para otra máquina, cambialo." "$REPO_LEVEL" \
     znver4   "AMD Zen 4 / Zen 5" \
     v4       "x86-64-v4 (AVX-512)" \
     v3       "x86-64-v3 (AVX2)" \
     x86_64   "genérico (solo [cachyos])") || return 1
+  [[ -n $sel_repo ]] || return 1
 
   if ((UEFI)); then
-    BOOTLOADER=$(UI_NOTAGS=1 ui_menu "Bootloader" "UEFI: elegí el cargador de arranque.\n(La EFI se monta en /boot, donde viven los kernels.)" "$BOOTLOADER" \
+    sel_boot=$(UI_NOTAGS=1 ui_menu "Bootloader" "UEFI: elegí el cargador de arranque.\n(La EFI se monta en /boot, donde viven los kernels.)" "$BOOTLOADER" \
       systemd-boot "systemd-boot (liviano, ya viene con systemd)" \
       grub         "GRUB") || return 1
+    [[ -n $sel_boot ]] || return 1
   else
-    BOOTLOADER=grub
+    sel_boot=grub
   fi
+  KERNEL=$sel_kernel; REPO_LEVEL=$sel_repo; BOOTLOADER=$sel_boot
   return 0
 }
+
+# En BIOS solo hay GRUB, aunque nunca se abra "Sistema y kernel".
+normalize_state() { ((UEFI)) || BOOTLOADER=grub; return 0; }
 
 step_extras() {
   st() { if has_extra "$1"; then echo on; else echo off; fi; }
@@ -1233,12 +1262,12 @@ step_extras() {
     multilib       "habilitar repo [multilib] (32 bits)"                    "$(st multilib off)") || return 1
   mapfile -t EXTRAS <<<"$chosen"
   [[ -z $chosen ]] && EXTRAS=()
-  has networkmanager || ui_msg "Sin red" "Desmarcaste NetworkManager: el sistema instalado no tendrá red hasta que configures una a mano."
+  has_extra networkmanager || ui_msg "Sin red" "Desmarcaste NetworkManager: el sistema instalado no tendrá red hasta que configures una a mano."
   return 0
 }
 
 step_locale() {
-  local region city sel f
+  local region city sel f tz lang keymap host locales=()
   # zona horaria
   local regions=() cities=()
   mapfile -t regions < <(find /usr/share/zoneinfo -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null |
@@ -1246,13 +1275,15 @@ step_locale() {
   local ritems=(UTC "UTC (sin región)")
   for f in "${regions[@]}"; do ritems+=("$f" "-"); done
   region=$(ui_menu "Zona horaria" "Región:" "${TZ_SEL%%/*}" "${ritems[@]}") || return 1
+  [[ -n $region ]] || return 1
   if [[ $region == UTC ]]; then
-    TZ_SEL=UTC
+    tz=UTC
   else
     mapfile -t cities < <(find "/usr/share/zoneinfo/$region" -type f -printf '%P\n' | sort)
     local citems=(); for f in "${cities[@]}"; do citems+=("$f" "-"); done
     city=$(ui_menu "Zona horaria" "Ciudad ($region):" "${TZ_SEL#*/}" "${citems[@]}") || return 1
-    TZ_SEL="$region/$city"
+    [[ -n $city ]] || return 1
+    tz="$region/$city"
   fi
 
   # locales
@@ -1272,13 +1303,14 @@ step_locale() {
     [[ -n $sel ]] && break
     ui_msg "Locales" "Tenés que marcar al menos uno."
   done
-  mapfile -t LOCALES <<<"$sel"
-  if ((${#LOCALES[@]} == 1)); then
-    LANG_SEL=${LOCALES[0]}
+  mapfile -t locales <<<"$sel"
+  if ((${#locales[@]} == 1)); then
+    lang=${locales[0]}
   else
-    local pitems=(); for l in "${LOCALES[@]}"; do pitems+=("$l" "-"); done
-    local pdef=${LOCALES[0]}; in_list "$LANG_SEL" "${LOCALES[@]}" && pdef=$LANG_SEL || { in_list es_AR.UTF-8 "${LOCALES[@]}" && pdef=es_AR.UTF-8; }
-    LANG_SEL=$(ui_menu "Idioma principal" "¿Cuál es el idioma del sistema (LANG)?" "$pdef" "${pitems[@]}") || return 1
+    local pitems=(); for l in "${locales[@]}"; do pitems+=("$l" "-"); done
+    local pdef=${locales[0]}; in_list "$LANG_SEL" "${locales[@]}" && pdef=$LANG_SEL || { in_list es_AR.UTF-8 "${locales[@]}" && pdef=es_AR.UTF-8; }
+    lang=$(ui_menu "Idioma principal" "¿Cuál es el idioma del sistema (LANG)?" "$pdef" "${pitems[@]}") || return 1
+    [[ -n $lang ]] || return 1
   fi
 
   # teclado
@@ -1291,15 +1323,19 @@ step_locale() {
     if ((${#kitems[@]})); then sel=$(ui_menu "Teclado" "Elegí:" "$KEYMAP" "${kitems[@]}") || return 1
     else sel=$(ui_input "Teclado" "Nombre del keymap (ej: la-latin1):" "$KEYMAP") || return 1; fi
   fi
-  KEYMAP=$sel
-  ((DRYRUN)) || loadkeys "$KEYMAP" 2>/dev/null || true   # así las contraseñas se tipean con tu teclado
+  [[ -n $sel ]] || return 1
+  keymap=$sel
+  ((DRYRUN)) || loadkeys "$keymap" 2>/dev/null || true   # así las contraseñas se tipean con tu teclado
 
   # hostname
+  host=$HOST_SEL
   while true; do
-    HOST_SEL=$(ui_input "Nombre del equipo" "Hostname (minúsculas, números y guiones):" "$HOST_SEL") || return 1
-    [[ $HOST_SEL =~ ^[a-z][a-z0-9-]{0,62}$ ]] && break
+    host=$(ui_input "Nombre del equipo" "Hostname (minúsculas, números y guiones):" "$host") || return 1
+    [[ $host =~ ^[a-z][a-z0-9-]{0,62}$ ]] && break
     ui_msg "Hostname inválido" "Usá minúsculas, números y guiones; empezando con una letra."
   done
+  # recién ahora se guarda todo: con Esc no se pierde lo que había
+  TZ_SEL=$tz; LOCALES=("${locales[@]}"); LANG_SEL=$lang; KEYMAP=$keymap; HOST_SEL=$host
   return 0
 }
 
@@ -1307,21 +1343,20 @@ in_list() { local x=$1 e; shift; for e in "$@"; do [[ $e == "$x" ]] && return 0;
 has_extra() { local e; for e in "${EXTRAS[@]}"; do [[ $e == "$1" ]] && return 0; done; return 1; }
 
 step_users() {
-  local p1 p2
+  local p1 p2 user=$USERNAME user_pass root_pass=""
   while true; do
-    USERNAME=$(ui_input "Usuario" "Nombre de usuario (minúsculas):" "$USERNAME") || return 1
-    [[ $USERNAME =~ ^[a-z_][a-z0-9_-]{0,31}$ && $USERNAME != root ]] && break
+    user=$(ui_input "Usuario" "Nombre de usuario (minúsculas):" "$user") || return 1
+    [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ && $user != root ]] && break
     ui_msg "Usuario inválido" "Usá minúsculas, números, _ o -; no puede ser «root»."
   done
   while true; do
-    p1=$(ui_pass "Contraseña de $USERNAME" "Contraseña:") || return 1
-    p2=$(ui_pass "Contraseña de $USERNAME" "Repetila:") || return 1
+    p1=$(ui_pass "Contraseña de $user" "Contraseña:") || return 1
+    p2=$(ui_pass "Contraseña de $user" "Repetila:") || return 1
     [[ -n $p1 && $p1 == "$p2" ]] && break
     ui_msg "No coinciden" "Las contraseñas están vacías o no coinciden."
   done
-  USER_PASS=$p1
+  user_pass=$p1
 
-  ROOT_PASS=""
   local need_root=0; has_extra sudo || need_root=1
   if ((need_root)) || ui_yesno "Cuenta root" "¿Querés ponerle contraseña a root?\n\n  No = root bloqueado, usás sudo (recomendado)" defaultno; then
     while true; do
@@ -1330,8 +1365,9 @@ step_users() {
       [[ -n $p1 && $p1 == "$p2" ]] && break
       ui_msg "No coinciden" "Las contraseñas están vacías o no coinciden."
     done
-    ROOT_PASS=$p1
+    root_pass=$p1
   fi
+  USERNAME=$user; USER_PASS=$user_pass; ROOT_PASS=$root_pass
   return 0
 }
 
@@ -1349,9 +1385,10 @@ EOF
 }
 
 confirm_install() {
-  local d list="" t
+  local d list="" t grub_note=""
+  if ! ((UEFI)); then grub_note="\n\nBIOS: GRUB se escribirá en el sector de arranque de $BIOS_DISK."; fi
   for d in "${!P_MP[@]}"; do [[ ${P_FMT[$d]} == 1 ]] && list+="    $d  (${P_MP[$d]}, $(human "$d"))\n"; done
-  ui_msg "ÚLTIMO AVISO" "Se van a FORMATEAR estas particiones y se perderán sus datos:\n\n${list:-    (ninguna)\n}\nTodo lo demás en esos discos no se toca.\n(Si conservás /boot: solo se borran kernels, initramfs y ucode viejos)."
+  ui_msg "ÚLTIMO AVISO" "Se van a FORMATEAR estas particiones y se perderán sus datos:\n\n${list:-    (ninguna)\n}\nTodo lo demás en esos discos no se toca.\n(Si conservás /boot: solo se borran kernels, initramfs y ucode viejos).${grub_note}"
   t=$(ui_input "Confirmación" "Para continuar escribí exactamente:  INSTALAR" "") || return 1
   [[ $t == INSTALAR ]]
 }
@@ -1621,6 +1658,7 @@ EOF
 }
 
 install_run() {
+  normalize_state
   step "Preparando la ISO live"
   run timedatectl set-ntp true || true
   if ! ((DRYRUN)); then
@@ -1658,7 +1696,7 @@ do_install() {
     (
       exec 9>&-
       set -Eeuo pipefail
-      trap 'echo "✘ Falló en línea $LINENO: $BASH_COMMAND" >&2' ERR
+      trap 'echo "$GL_CROSS Falló en línea $LINENO: $BASH_COMMAND" >&2' ERR
       install_run
     ) >>"$LOG" 2>&1 </dev/null
     rc=$?
@@ -1669,7 +1707,7 @@ do_install() {
   if ((DRYRUN)); then echo "${c_y}*** MODO DRY-RUN: no se modifica nada ***${c_0}"; fi
   (
     set -Eeuo pipefail
-    trap 'echo "${c_r}✘ Falló en línea $LINENO: $BASH_COMMAND${c_0}" >&2' ERR
+    trap 'echo "${c_r}$GL_CROSS Falló en línea $LINENO: $BASH_COMMAND${c_0}" >&2' ERR
     install_run
   ) 2>&1 </dev/null | tee -a "$LOG"
   rc=${PIPESTATUS[0]}
@@ -1677,7 +1715,7 @@ do_install() {
 }
 
 # ---- menú principal (hub) ---------------------------------------------------
-short() { local s=$1 n=${2:-42}; ((${#s} > n)) && s="${s:0:n-1}…"; printf '%s' "$s"; }
+short() { local s=$1 n=${2:-42}; ((${#s} > n)) && s="${s:0:n-1}$GL_ELL"; printf '%s' "$s"; }
 hub_item() { printf '%-22s %s' "$1" "$(short "$2")"; }   # etiqueta valor
 
 val_disks() {
@@ -1700,7 +1738,7 @@ val_users()   {
 # Errores que impiden instalar (uno por línea); código 1 si hay alguno. Usa
 # validate_plan para las particiones y suma lo que el menú también exige.
 hub_problems() {
-  local out line rc=0 bad=0 rootd=""
+  local out line rc=0 bad=0 rootd="" problem
   out=$(validate_plan) || rc=$?
   if ((rc)); then
     while IFS= read -r line; do
@@ -1710,6 +1748,15 @@ hub_problems() {
   rootd=$(root_dev) || true
   if [[ -n $rootd ]] && ! ((UEFI)) && [[ -z $BIOS_DISK ]]; then
     echo "Falta elegir el disco de GRUB (Discos y particiones > Listo)."; bad=1
+  fi
+  if ! ((UEFI)); then
+    if [[ $BOOTLOADER != grub ]]; then echo "Sin UEFI solo se puede usar GRUB (Sistema y kernel)."; bad=1; fi
+    if [[ -n $BIOS_DISK ]] && problem=$(bios_disk_problem "$BIOS_DISK"); then echo "$problem"; bad=1; fi
+  fi
+  [[ -n $KERNEL && -n $REPO_LEVEL ]] || { echo "Falta elegir kernel y repos (Sistema y kernel)."; bad=1; }
+  [[ -n $BOOTLOADER ]] || { echo "Falta elegir el bootloader (Sistema y kernel)."; bad=1; }
+  if [[ -z $LANG_SEL || -z $KEYMAP || -z $HOST_SEL || -z $TZ_SEL || ${#LOCALES[@]} -eq 0 ]]; then
+    echo "Falta idioma, teclado, zona horaria o nombre del equipo (Idioma y zona horaria)."; bad=1
   fi
   if [[ -z $USERNAME || -z $USER_PASS ]]; then echo "Falta crear el usuario (Usuarios)."; bad=1; fi
   if ! has_extra sudo && [[ -z $ROOT_PASS ]]; then
@@ -1749,6 +1796,7 @@ run_install_flow() {
 hub() {
   local sel def problems rootd
   while true; do
+    normalize_state
     set_crumb "Menú principal"
     rootd=$(root_dev) || true
     if [[ -z $rootd ]]; then def=disks
@@ -1763,14 +1811,14 @@ hub() {
       install "$(hub_item "Instalar" "$(hub_status)")" \
       quit    "$(hub_item "Salir" "sin instalar")") || sel=quit
     case $sel in
-      disks)  set_crumb "Menú › Discos y particiones"; step_partition || true ;;
-      system) set_crumb "Menú › Sistema y kernel"; step_system || true ;;
-      extras) set_crumb "Menú › Paquetes opcionales"; step_extras || true ;;
-      locale) set_crumb "Menú › Idioma y zona horaria"; step_locale || true ;;
-      users)  set_crumb "Menú › Usuarios"; step_users || true ;;
+      disks)  set_crumb "Menú $GL_ARROW Discos y particiones"; step_partition || true ;;
+      system) set_crumb "Menú $GL_ARROW Sistema y kernel"; step_system || true ;;
+      extras) set_crumb "Menú $GL_ARROW Paquetes opcionales"; step_extras || true ;;
+      locale) set_crumb "Menú $GL_ARROW Idioma y zona horaria"; step_locale || true ;;
+      users)  set_crumb "Menú $GL_ARROW Usuarios"; step_users || true ;;
       quit)   confirm_quit && exit 0 ;;
       install)
-        set_crumb "Menú › Instalar"
+        set_crumb "Menú $GL_ARROW Instalar"
         if problems=$(hub_problems); then
           run_install_flow
         else

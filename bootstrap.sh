@@ -48,7 +48,19 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mixtap3"
 # when it runs from a checkout, otherwise it is downloaded from the repository
 # at $REF. MIXTAP3_OS_SCRIPT_URL picks another script; a gist page URL works too
 # and is turned into the raw URL of the gist's first file.
-DEFAULT_OS_SCRIPT_URL="https://raw.githubusercontent.com/oarpy/mixtap3/$REF/os/cachyos-install.sh"
+# The repository comes from MIXTAP3_REPO_URL when that is a github.com URL, so a
+# fork installs its own script; otherwise oarpy/mixtap3. No pinned hash: the
+# script is trusted like this bootstrap itself.
+OS_RAW_REPO="oarpy/mixtap3"
+case "$REPO_URL" in
+  https://github.com/* | git@github.com:*)
+    _repo="${REPO_URL#*github.com[/:]}"
+    _repo="${_repo%/}"
+    _repo="${_repo%.git}"
+    [[ "$_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] && OS_RAW_REPO="$_repo"
+    ;;
+esac
+DEFAULT_OS_SCRIPT_URL="https://raw.githubusercontent.com/$OS_RAW_REPO/$REF/os/cachyos-install.sh"
 OS_SCRIPT_URL="${MIXTAP3_OS_SCRIPT_URL:-}"
 # This file, when it runs from a file (empty for `bash -c "$(curl ...)"`).
 SELF="${BASH_SOURCE[0]:-}"

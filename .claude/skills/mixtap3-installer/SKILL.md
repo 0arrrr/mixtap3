@@ -9,7 +9,8 @@ description: The Mixtap3 installer and updater - bootstrap.sh (including the Cac
 
 - `bootstrap.sh`: first contact. Optionally runs the CachyOS installer
   `os/cachyos-install.sh` (the copy next to the bootstrap in a checkout,
-  otherwise downloaded from `raw.githubusercontent.com/oarpy/mixtap3/$REF/os/`;
+  otherwise downloaded from `raw.githubusercontent.com/<owner/repo of MIXTAP3_REPO_URL, default oarpy/mixtap3>/$REF/os/`,
+  trusted like the bootstrap itself (no pinned hash);
   `os_script_choice`). `MIXTAP3_OS_SCRIPT_URL` runs another script: with the
   `CACHYOS_*` interface it is driven like ours, otherwise `os_script_chains` /
   `write_os_runner` source it with its reboot skipped. The bootstrap then
