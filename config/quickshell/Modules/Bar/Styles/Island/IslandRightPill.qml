@@ -102,8 +102,7 @@ IslandBackground {
 
             width: targetW > 0 ? targetW : parent.width
             height: targetH > 0 ? targetH : parent.height
-            anchors.top: SettingsService.barAtBottom ? undefined : parent.top
-            anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
+            y: SettingsService.barAtBottom ? parent.height - height : 0
             anchors.horizontalCenter: parent.horizontalCenter
             active: root.isTarget
             sourceComponent: islandComponents.getComponent(islandBar.effectivePanel)

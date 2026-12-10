@@ -22,15 +22,13 @@ Item {
     readonly property bool isExpanded: true
     readonly property string activeBarStyle: "convex"
 
-    anchors.top: SettingsService.barAtBottom ? undefined : parent.top
-    anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
+    y: SettingsService.barAtBottom ? parent.height - height : 0
     anchors.left: parent.left
     anchors.right: parent.right
     height: root.baseBarHeight
 
     ConvexShape {
-        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
-        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
+        y: SettingsService.barAtBottom ? parent.height - height : 0
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.max(root.baseBarHeight, root.centerHeight)
@@ -49,8 +47,7 @@ Item {
         id: leftSection
 
         anchors.left: parent.left
-        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
-        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
+        y: SettingsService.barAtBottom ? parent.height - height : 0
         height: root.baseBarHeight
         mainPanelWidget: root.mainPanelWidget
         notificationService: root.notificationService
@@ -62,8 +59,7 @@ Item {
     ConvexCenter {
         id: convexCenter
 
-        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
-        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
+        y: SettingsService.barAtBottom ? parent.height - height : 0
         anchors.horizontalCenter: parent.horizontalCenter
         notificationService: root.notificationService
         mainBar: root
@@ -74,8 +70,7 @@ Item {
         id: rightSection
 
         anchors.right: parent.right
-        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
-        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
+        y: SettingsService.barAtBottom ? parent.height - height : 0
         height: root.baseBarHeight
         notificationService: root.notificationService
         sidePadding: 36

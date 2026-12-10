@@ -141,8 +141,7 @@ PanelWindow {
             property real switchOpacity: 1
 
             z: 20
-            anchors.top: SettingsService.barAtBottom ? undefined : parent.top
-            anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
+            y: SettingsService.barAtBottom ? parent.height - height : 0
             anchors.left: parent.left
             anchors.right: parent.right
             height: (activeItem && (activeItem.centerHeight || 0) > root.barHeight) ? activeItem.centerHeight : root.barHeight
