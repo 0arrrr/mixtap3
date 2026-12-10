@@ -57,6 +57,31 @@ cloud knows. You fetch the keys once:
 
 Delete `devices.json` afterwards if you do not need it: it contains the keys.
 
+### Option B: Smart Life QR login (no developer account)
+
+Skip the cloud project: log in by scanning a QR code with the Smart Life app,
+the same login Home Assistant uses. It goes through Tuya's official sharing
+SDK (`tuya-device-sharing-sdk`) with Home Assistant's public client id. The SDK
+is not in the Arch repositories, so install it in a small virtual environment
+once:
+
+```bash
+python -m venv --system-site-packages ~/.local/share/mixtap3/tuya-sdk
+~/.local/share/mixtap3/tuya-sdk/bin/pip install tuya-device-sharing-sdk qrcode
+```
+
+In Smart Life open Me, Settings, Account and Security, User Code, then run:
+
+```bash
+~/.local/share/mixtap3/tuya-sdk/bin/python ~/.config/quickshell/Scripts/tuya/tuya_qr_login.py --user-code <CODE> --import
+```
+
+Scan the QR code with Smart Life (Me, scan icon at the top right) and confirm.
+The script writes `~/tuya-setup/devices.json` (directory 0700, file 0600; an
+existing file is kept as `devices.json.bak`) and, with `--import`, imports it.
+Keys, tokens and the user id are never printed. Options: `--user-code` (optional: asked interactively when omitted), `--out DIR`,
+`--timeout SECONDS`. For faster connections run `python -m tinytuya scan` (or keep the `snapshot.json` from the wizard) in the same folder as `devices.json` before importing, so the LAN IP addresses are known.
+
 ## Configuration
 
 `~/.config/mixtap3/tuya.json` (override the path with `MIXTAP3_TUYA_CONFIG`) is

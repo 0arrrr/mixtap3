@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Tuya devices (opt-in)**: new `tuya` component that controls Tuya wifi lights and robot vacuums locally through `python-tinytuya`, with a `mixtap3_tuya.py` helper (`status`, `light`, `vacuum`, `sync-theme`, `config`, `import`) that reads device keys from `~/.config/mixtap3/tuya.json` (mode 0600). Lights can optionally follow the wallpaper accent after every theme change (off by default, toggle in the widget). Enable it with `+tuya`; see `docs/SMART_HOME.md`.
+- **Tuya QR login**: `tuya_qr_login.py` fetches the Tuya local keys by scanning a Smart Life QR code (Tuya's official sharing SDK, no developer account) and writes a `devices.json` (0600) that `mixtap3_tuya.py import` reads; see `docs/SMART_HOME.md`.
 
 - **Logo installer screen**: `mixtap3 install` and `mixtap3 update` show the Mixtap3 logo from the README (the cassette mark with turning reels, drawn with half blocks, next to the MIXTAP3 wordmark) that fills with colour from left to right as the work progresses, with the current step and a one-line activity hint underneath. All command output goes to `~/.local/state/mixtap3/install.log` instead of the screen, and commands get no terminal input, so a hidden prompt can never hang the install. Set `MIXTAP3_VERBOSE=1` to see every command. It is skipped for dry runs, piped output, small terminals, `TERM=dumb`, `NO_COLOR` and `MIXTAP3_PLAIN=1`.
 
