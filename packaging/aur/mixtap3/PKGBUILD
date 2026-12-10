@@ -1,6 +1,6 @@
 # Maintainer: oarpy <oarpy@users.noreply.github.com>
 pkgname=mixtap3
-pkgver=2.3.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc='Modular Hyprland desktop environment powered by Quickshell'
 arch=('x86_64' 'aarch64')
@@ -15,7 +15,7 @@ optdepends=(
 )
 install="$pkgname.install"
 source=("$pkgname-$pkgver-src.tar.gz::$url/releases/download/v$pkgver/mixtap3-$pkgver-src.tar.gz")
-sha256sums=('84a33315e8993694b3a214ae8dec344bc031251644122a92c88461c4542bb7b3')
+sha256sums=('347e409db6e27f2ae6a8bdd3f32f46cc1c063a6c6e890d529d2b35d7e5fa8350')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"

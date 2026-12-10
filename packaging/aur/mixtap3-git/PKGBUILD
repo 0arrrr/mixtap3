@@ -1,6 +1,6 @@
 # Maintainer: oarpy <oarpy@users.noreply.github.com>
 pkgname=mixtap3-git
-pkgver=2.3.0.r0.g63eabc8
+pkgver=1.0.0.r0.gdffd386
 pkgrel=1
 pkgdesc='Modular Hyprland desktop environment powered by Quickshell (git)'
 arch=('x86_64' 'aarch64')

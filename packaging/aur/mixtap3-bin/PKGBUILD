@@ -1,6 +1,6 @@
 # Maintainer: oarpy <oarpy@users.noreply.github.com>
 pkgname=mixtap3-bin
-pkgver=2.3.0
+pkgver=1.0.0
 pkgrel=1
 pkgdesc='Modular Hyprland desktop environment powered by Quickshell (prebuilt)'
 arch=('x86_64' 'aarch64')
@@ -18,10 +18,10 @@ install="$pkgname.install"
 source=("mixtap3-$pkgver-runtime.tar.gz::$url/releases/download/v$pkgver/mixtap3-$pkgver-runtime.tar.gz")
 source_x86_64=("mixtap3-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/mixtap3-$pkgver-x86_64.tar.gz")
 source_aarch64=("mixtap3-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/mixtap3-$pkgver-aarch64.tar.gz")
-sha256sums=('62ac6d596dc4c10c11c6dc7cfc7f6b2cf1645476b1a6b91dbb1863dbac15a8a5')
+sha256sums=('81850a32ad74429bfd0ef10cd0461cf154b970d5d944c5e77ccd3f9b0507e623')
 # Filled from the release SHA256SUMS after the release workflow runs.
-sha256sums_x86_64=('4951ec9b8e76dfd5741a959de1149fd8b9c5bcd0bcff54086f30df8aff0a0a18')
-sha256sums_aarch64=('6bf2a9c53c2f1a16690d010698e3b01ab32ae16a27d93c72076145bcc4afb439')
+sha256sums_x86_64=('05b89ae29a19d083f01049d67baacb648c44e6061dc4be982f77cc889ae6f6c5')
+sha256sums_aarch64=('7450415de20895584a467bae629ef5c1cf882e586701768b5e94898676619429')
 
 package() {
   install -Dm755 "$srcdir/mixtap3" "$pkgdir/usr/bin/mixtap3"
