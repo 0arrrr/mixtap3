@@ -21,8 +21,8 @@ RowLayout {
         icon: "player-shuffle"
         iconSize: Constants.sizeSm
         flat: true
-        iconColor: playerControls.isShuffleActive ? Theme.accent : (MprisService.activePlayer !== null ? Theme.fg : Theme.muted)
-        disabled: MprisService.activePlayer === null
+        iconColor: playerControls.isShuffleActive ? Theme.accent : (!disabled ? Theme.fg : Theme.muted)
+        disabled: MprisService.activePlayer === null || (MprisService.activeIsBrowser && !MprisService.activePlayer.shuffleSupported)
         onClicked: {
             MprisService.toggleShuffle();
         }
@@ -36,8 +36,8 @@ RowLayout {
         icon: "player-previous"
         iconSize: Constants.sizeMd
         flat: true
-        iconColor: MprisService.activePlayer !== null ? Theme.fg : Theme.muted
-        disabled: MprisService.activePlayer === null
+        iconColor: !disabled ? Theme.fg : Theme.muted
+        disabled: MprisService.activePlayer === null || !MprisService.activePlayer.canGoPrevious
         onClicked: {
             if (MprisService.activePlayer)
                 MprisService.activePlayer.previous();
@@ -111,8 +111,8 @@ RowLayout {
         icon: "player-next"
         iconSize: Constants.sizeMd
         flat: true
-        iconColor: MprisService.activePlayer !== null ? Theme.fg : Theme.muted
-        disabled: MprisService.activePlayer === null
+        iconColor: !disabled ? Theme.fg : Theme.muted
+        disabled: MprisService.activePlayer === null || !MprisService.activePlayer.canGoNext
         onClicked: {
             if (MprisService.activePlayer)
                 MprisService.activePlayer.next();
@@ -128,8 +128,8 @@ RowLayout {
         icon: playerControls.currentLoopState === 1 ? "player-loop-once" : "player-loop"
         iconSize: Constants.sizeSm
         flat: true
-        iconColor: (playerControls.currentLoopState !== 0) ? Theme.accent : (MprisService.activePlayer !== null ? Theme.fg : Theme.muted)
-        disabled: MprisService.activePlayer === null
+        iconColor: (playerControls.currentLoopState !== 0) ? Theme.accent : (!disabled ? Theme.fg : Theme.muted)
+        disabled: MprisService.activePlayer === null || (MprisService.activeIsBrowser && !MprisService.activePlayer.loopSupported)
         onClicked: {
             MprisService.cycleLoop();
         }

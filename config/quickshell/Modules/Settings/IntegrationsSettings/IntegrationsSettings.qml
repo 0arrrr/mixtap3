@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import qs.Core
 import qs.Core.Components
 import qs.Core.Services
+import qs.Modules.Settings.Components
 
 AppContainer {
     id: root
@@ -112,6 +113,13 @@ AppContainer {
                 }
             }
 
+        }
+
+        SettingToggle {
+            label: "Show browser media"
+            description: "Show what's playing in Firefox, Chromium, Brave... when your player is idle"
+            bindTarget: SettingsService
+            bindProperty: "mediaShowBrowsers"
         }
 
         ThemedSelect {

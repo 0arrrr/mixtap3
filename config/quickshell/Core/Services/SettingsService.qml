@@ -15,6 +15,7 @@ Item {
     property string githubUsername: ""
     property string githubToken: ""
     property string musicPlayer: "none"
+    property bool mediaShowBrowsers: true
     property string musicPlayerCommand: ""
     property var availableBrowsers: []
     property string launcherBrowser: ""
@@ -143,6 +144,11 @@ Item {
             saveSettings();
 
     }
+    onMediaShowBrowsersChanged: {
+        if (settingsLoaded)
+            saveSettings();
+
+    }
     onMusicPlayerCommandChanged: {
         if (settingsLoaded)
             saveSettings();
@@ -245,6 +251,7 @@ Item {
                 "githubUsername": settingsService.githubUsername,
                 "githubToken": settingsService.githubToken,
                 "musicPlayer": settingsService.musicPlayer,
+                "mediaShowBrowsers": settingsService.mediaShowBrowsers,
                 "musicPlayerCommand": settingsService.musicPlayerCommand,
                 "launcherBrowser": settingsService.launcherBrowser,
                 "nightLightActive": DisplayProfileService.nightLightActive,
@@ -346,6 +353,9 @@ fi"];
 
                         if (prefs.musicPlayer !== undefined)
                             settingsService.musicPlayer = prefs.musicPlayer;
+
+                        if (prefs.mediaShowBrowsers !== undefined)
+                            settingsService.mediaShowBrowsers = prefs.mediaShowBrowsers;
 
                         if (prefs.musicPlayerCommand !== undefined)
                             settingsService.musicPlayerCommand = prefs.musicPlayerCommand;

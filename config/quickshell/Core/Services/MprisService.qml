@@ -37,11 +37,35 @@ Item {
         if (id.includes("mpv") || bus.includes("mpv"))
             return "mpv";
 
+        if (root.activeIsBrowser) {
+            if (id.includes("firefox") || bus.includes("firefox"))
+                return "Firefox";
+
+            if (id.includes("chromium") || bus.includes("chromium"))
+                return "Chromium";
+
+            if (id.includes("brave") || bus.includes("brave"))
+                return "Brave";
+
+            if (id.includes("chrome") || bus.includes("chrome"))
+                return "Google Chrome";
+
+            if (id.includes("vivaldi") || bus.includes("vivaldi"))
+                return "Vivaldi";
+
+            if (/(^|[^a-z])zen([^a-z]|$)/.test(id) || /(^|[^a-z])zen([^a-z]|$)/.test(bus))
+                return "Zen";
+
+        }
         return root.activePlayer.identity || root.getDisplayName(SettingsService.musicPlayer);
     }
+    readonly property bool activeIsBrowser: root.isBrowserPlayer(root.activePlayer)
 
     function toggleShuffle() {
         if (!root.activePlayer)
+            return ;
+
+        if (root.activeIsBrowser && !root.activePlayer.shuffleSupported)
             return ;
 
         if (root.activePlayer.shuffleSupported) {
@@ -60,6 +84,9 @@ Item {
 
     function cycleLoop() {
         if (!root.activePlayer)
+            return ;
+
+        if (root.activeIsBrowser && !root.activePlayer.loopSupported)
             return ;
 
         if (root.activePlayer.loopSupported) {
@@ -199,18 +226,42 @@ Item {
         return score;
     }
 
+    function isBrowserPlayer(p) {
+        if (!p)
+            return false;
+
+        let bus = (p.dbusName || "").toLowerCase().replace("org.mpris.mediaplayer2.", "");
+        let id = (p.identity || "").toLowerCase();
+        let desktop = (p.desktopEntry || "").toLowerCase();
+        let fields = [bus, id, desktop];
+        // "zen" and "edge" are short: match them as whole words only
+        let wordRe = /(^|[^a-z])(zen|edge)([^a-z]|$)/;
+        let subRe = /firefox|librewolf|floorp|chromium|chrome|brave|vivaldi|opera|plasma-browser-integration/;
+        for (let i = 0; i < fields.length; i++) {
+            if (fields[i] && (subRe.test(fields[i]) || wordRe.test(fields[i])))
+                return true;
+
+        }
+        return false;
+    }
+
+    function isPlayerPlaying(p) {
+        return !!p && (p.playbackState === 1 || p.playbackState === Mpris.Playing || String(p.playbackState).toLowerCase().includes("playing"));
+    }
+
     function updatePlayer() {
         let players = managedPlayers;
+        let showBrowsers = SettingsService.mediaShowBrowsers;
         let matchingPlaying = null;
         let matchingPaused = null;
+        let otherPlaying = null;
         for (let i = 0; i < players.length; i++) {
             let p = players[i];
             if (!p)
                 continue;
 
             if (matchesConfiguredPlayer(p)) {
-                let active = p.playbackState === 1 || p.playbackState === Mpris.Playing || String(p.playbackState).toLowerCase().includes("playing");
-                if (active) {
+                if (isPlayerPlaying(p)) {
                     if (!matchingPlaying || getPlayerScore(p) > getPlayerScore(matchingPlaying))
                         matchingPlaying = p;
 
@@ -219,9 +270,17 @@ Item {
                         matchingPaused = p;
 
                 }
+            } else if (showBrowsers && isPlayerPlaying(p)) {
+                if (!otherPlaying || getPlayerScore(p) > getPlayerScore(otherPlaying))
+                    otherPlaying = p;
+
             }
         }
-        let chosen = matchingPlaying || matchingPaused || null;
+        let chosen = matchingPlaying || otherPlaying || matchingPaused || null;
+        // Keep a paused non-configured player so the widget does not vanish
+        if (!chosen && showBrowsers && root.activePlayer && players.indexOf(root.activePlayer) !== -1)
+            chosen = root.activePlayer;
+
         if (root.activePlayer !== chosen)
             root.activePlayer = chosen;
 
@@ -364,6 +423,10 @@ Item {
         }
 
         function onMusicPlayerCommandChanged() {
+            root.updatePlayer();
+        }
+
+        function onMediaShowBrowsersChanged() {
             root.updatePlayer();
         }
 
