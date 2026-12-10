@@ -151,9 +151,10 @@ class TuyaTestCase(unittest.TestCase):
         FAKE_STATE.clear()
         CALLS.clear()
 
-    def write_config(self, devices, sync_theme=True):
+    def write_config(self, devices, sync_theme=True, **extra):
         tuya.save_config(
-            {"version": 1, "sync_theme": sync_theme, "devices": devices}, str(self.cfg)
+            {"version": 1, "sync_theme": sync_theme, "devices": devices, **extra},
+            str(self.cfg),
         )
 
     def run_cli(self, *argv):
@@ -484,6 +485,140 @@ class SyncThemeTests(TuyaTestCase):
         self.assertTrue(json.loads(self.cfg.read_text())["sync_theme"])
 
 
+class ColourModeTests(TuyaTestCase):
+    def setUp(self):
+        super().setUp()
+        FAKE_STATE["L1"] = {"is_on": True, "mode": "white", "brightness": 1, "rgb": (0, 0, 0)}
+
+    def test_old_config_keeps_wallpaper_behaviour(self):
+        self.write_config([light()])
+        config = tuya.load_config()
+        self.assertEqual(config["sync_mode"], "wallpaper")
+        self.assertTrue(config["off_on_shutdown"])
+        _, data = self.run_cli("status")
+        self.assertEqual(data["sync_mode"], "wallpaper")
+        self.assertEqual(data["custom_color"], tuya.DEFAULT_CUSTOM_COLOR)
+        self.assertTrue(data["off_on_shutdown"])
+
+    def test_invalid_stored_values_fall_back(self):
+        self.write_config([light()], sync_mode="rainbow", custom_color="nope")
+        config = tuya.load_config()
+        self.assertEqual(config["sync_mode"], "wallpaper")
+        self.assertEqual(config["custom_color"], tuya.DEFAULT_CUSTOM_COLOR)
+
+    def test_sync_mode_validation(self):
+        self.write_config([light()], sync_theme=False)
+        code, data = self.run_cli("config", "sync_mode", "rainbow")
+        self.assertEqual(code, 1)
+        self.assertFalse(data["ok"])
+        code, data = self.run_cli("config", "sync_mode", "complementary")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(self.cfg.read_text())["sync_mode"], "complementary")
+
+    def test_custom_color_validation_and_normalising(self):
+        self.write_config([light()], sync_theme=False)
+        code, data = self.run_cli("config", "custom_color", "zzz")
+        self.assertEqual(code, 1)
+        code, data = self.run_cli("config", "custom_color", "#F0a")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["custom_color"], "#ff00aa")
+        self.assertFalse(self.calls("set_colour"))  # sync is off: nothing pushed
+
+    def test_on_off_settings_reject_other_values(self):
+        self.write_config([light()])
+        code, data = self.run_cli("config", "off_on_shutdown", "maybe")
+        self.assertEqual(code, 1)
+        code, data = self.run_cli("config", "off_on_shutdown", "off")
+        self.assertFalse(json.loads(self.cfg.read_text())["off_on_shutdown"])
+
+    def test_custom_colour_is_applied_right_away(self):
+        self.write_config([light("On", "L1")], sync_mode="custom")
+        code, data = self.run_cli("config", "custom_color", "#102030")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["synced"], ["On"])
+        self.assertEqual(self.calls("set_colour"), [("L1", "set_colour", (16, 32, 48))])
+
+    def test_choosing_custom_mode_applies_the_colour(self):
+        self.write_config([light("On", "L1")], custom_color="#0000ff")
+        self.run_cli("config", "sync_mode", "custom")
+        self.assertEqual(self.calls("set_colour"), [("L1", "set_colour", (0, 0, 255))])
+
+    def test_failing_lamp_does_not_fail_the_setting(self):
+        self.write_config([light("On", "L1")], sync_mode="custom")
+        with mock.patch.object(tuya, "cmd_sync_theme", side_effect=RuntimeError("x")):
+            code, data = self.run_cli("config", "custom_color", "#102030")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["synced"], [])
+        self.assertEqual(json.loads(self.cfg.read_text())["custom_color"], "#102030")
+
+
+class ShutdownHookTests(TuyaTestCase):
+    def setUp(self):
+        super().setUp()
+        FAKE_STATE["L1"] = {"is_on": True, "mode": "white", "brightness": 1, "rgb": (0, 0, 0)}
+        FAKE_STATE["L2"] = {"is_on": True, "mode": "white", "brightness": 1, "rgb": (0, 0, 0)}
+
+    def hook(self, stopping=True):
+        with mock.patch.object(tuya, "system_is_stopping", return_value=stopping):
+            return self.run_cli("shutdown-hook")
+
+    def test_turns_every_light_off_when_stopping(self):
+        self.write_config([light("A", "L1"), light("B", "L2"), vacuum()])
+        code, data = self.hook()
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(data["off"]), ["A", "B"])
+        self.assertEqual(sorted(c[0] for c in self.calls("turn_off")), ["L1", "L2"])
+
+    def test_does_nothing_when_not_shutting_down(self):
+        self.write_config([light("A", "L1")])
+        code, data = self.hook(stopping=False)
+        self.assertEqual(code, 0)
+        self.assertFalse(self.calls())
+
+    def test_respects_the_setting(self):
+        self.write_config([light("A", "L1")], off_on_shutdown=False)
+        code, data = self.hook()
+        self.assertEqual(code, 0)
+        self.assertFalse(self.calls())
+
+    def test_never_fails(self):
+        self.cfg.parent.mkdir(parents=True)
+        self.cfg.write_text("{nope", encoding="utf-8")
+        code, data = self.hook()
+        self.assertEqual(code, 0)
+        self.assertTrue(data["ok"])
+        self.write_config([light("A", "L1")])
+        with mock.patch.dict(sys.modules, {"tinytuya": None}):
+            code, data = self.hook()
+        self.assertEqual(code, 0)
+
+    def test_offline_light_is_not_reported_off(self):
+        self.write_config([light("A", "L1")])
+        with mock.patch.object(tuya, "_open", side_effect=OSError("down")):
+            code, data = self.hook()
+        self.assertEqual((code, data["off"]), (0, []))
+
+    def test_system_is_stopping_detection(self):
+        def fake(output):
+            def run(cmd, **kwargs):
+                text = output.get(cmd[1], "")
+                return types.SimpleNamespace(stdout=text, returncode=0)
+            return run
+
+        self.assertTrue(tuya.system_is_stopping(fake({"is-system-running": "stopping\n"})))
+        self.assertFalse(tuya.system_is_stopping(fake({"is-system-running": "running\n"})))
+        jobs = "123 poweroff.target start waiting\n"
+        self.assertTrue(
+            tuya.system_is_stopping(fake({"is-system-running": "running\n", "list-jobs": jobs}))
+        )
+        self.assertFalse(tuya.system_is_stopping(mock.Mock(side_effect=OSError)))
+
+    def test_system_is_stopping_uses_argument_arrays(self):
+        run = mock.Mock(return_value=types.SimpleNamespace(stdout="running", returncode=0))
+        tuya.system_is_stopping(run)
+        self.assertEqual(run.call_args_list[0][0][0], ["systemctl", "is-system-running"])
+
+
 class ApplierTests(TuyaTestCase):
     def apply(self, colors=None):
         with mock.patch.object(tuya_applier.subprocess, "Popen") as popen:
@@ -534,6 +669,21 @@ class ApplierTests(TuyaTestCase):
         self.write_config([light()])
         with mock.patch.object(tuya_applier.subprocess, "Popen", side_effect=OSError):
             tuya_applier.apply(str(self.dir), {"accent": "#aabbcc"})
+
+    def test_custom_mode_does_not_push_the_accent(self):
+        self.write_config([light()], sync_mode="custom", custom_color="#102030")
+        self.assertFalse(self.apply().called)
+        self.assertFalse(self.sync_color.exists())
+
+    def test_complementary_mode_pushes_the_complement(self):
+        self.write_config([light()], sync_mode="complementary")
+        popen = self.apply({"accent": "#aabbcc", "accentComplementary": "#112233"})
+        args, _ = popen.call_args
+        self.assertEqual(args[0][2:], ["sync-theme", "--color", "#112233", "--latest"])
+
+    def test_complementary_mode_without_key_is_a_noop(self):
+        self.write_config([light()], sync_mode="complementary")
+        self.assertFalse(self.apply({"accent": "#aabbcc"}).called)
 
     def test_registered(self):
         import apply_theme

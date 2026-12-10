@@ -14,6 +14,7 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -27,10 +28,22 @@ CONNECTION_RETRY_LIMIT = 1
 STATUS_DEADLINE = 4.5  # seconds to wait for all devices in `status`
 COMMAND_DEADLINE = 8.0  # seconds to wait for all devices in other commands
 SYNC_LOCK_TIMEOUT = 20.0  # seconds a theme sync waits for the previous one
+SHUTDOWN_DEADLINE = 8.0  # seconds the shutdown hook waits for the lights
 SETTLE_SECONDS = 0.5  # vacuums report the new state a moment after a command
 
 LIGHT_CATEGORIES = {"dj", "dd", "fwd", "dc", "xdd", "tgq"}
 VACUUM_CATEGORIES = {"sd"}
+
+SYNC_MODES = ("wallpaper", "complementary", "custom")
+DEFAULT_CUSTOM_COLOR = "#ff6a00"
+# Jobs that mean the machine is going down (not just a service restart).
+SHUTDOWN_TARGETS = (
+    "poweroff.target",
+    "reboot.target",
+    "halt.target",
+    "kexec.target",
+    "shutdown.target",
+)
 
 DEFAULT_VACUUM_DPS = {
     "power_go": "2",
@@ -129,7 +142,14 @@ def _normalize_device(raw):
 def load_config(path=None):
     """Return the normalized config; a missing file is an empty config."""
     path = path or config_path()
-    config = {"version": CONFIG_VERSION, "sync_theme": False, "devices": []}
+    config = {
+        "version": CONFIG_VERSION,
+        "sync_theme": False,
+        "sync_mode": "wallpaper",
+        "custom_color": DEFAULT_CUSTOM_COLOR,
+        "off_on_shutdown": True,
+        "devices": [],
+    }
     if not os.path.exists(path):
         return config
     try:
@@ -140,6 +160,14 @@ def load_config(path=None):
     if not isinstance(data, dict):
         raise TuyaError(f"{path} is not a JSON object")
     config["sync_theme"] = bool(data.get("sync_theme", False))
+    mode = data.get("sync_mode")
+    if mode in SYNC_MODES:
+        config["sync_mode"] = mode
+    try:
+        config["custom_color"] = to_hex(*parse_hex(data.get("custom_color")))
+    except TuyaError:
+        pass
+    config["off_on_shutdown"] = bool(data.get("off_on_shutdown", True))
     devices = data.get("devices")
     if isinstance(devices, list):
         config["devices"] = [d for d in map(_normalize_device, devices) if d]
@@ -448,6 +476,9 @@ def cmd_status(args):
         "configured": bool(devices),
         "config_path": path,
         "sync_theme": config["sync_theme"],
+        "sync_mode": config["sync_mode"],
+        "custom_color": config["custom_color"],
+        "off_on_shutdown": config["off_on_shutdown"],
         "devices": statuses,
     }
 
@@ -634,9 +665,92 @@ def cmd_sync_theme(args):
 def cmd_config(args):
     path = config_path()
     config = load_config(path)
-    config["sync_theme"] = args.value == "on"
+    setting, value = args.setting, str(args.value)
+    apply_custom = False
+    if setting in ("sync_theme", "off_on_shutdown"):
+        if value not in ("on", "off"):
+            raise TuyaError(f"{setting} expects on or off")
+        config[setting] = value == "on"
+        apply_custom = setting == "sync_theme" and config[setting]
+    elif setting == "sync_mode":
+        if value not in SYNC_MODES:
+            raise TuyaError(f"sync_mode expects one of: {', '.join(SYNC_MODES)}")
+        config["sync_mode"] = value
+        apply_custom = value == "custom"
+    elif setting == "custom_color":
+        config["custom_color"] = to_hex(*parse_hex(value))
+        apply_custom = True
+    else:
+        raise TuyaError(f"Unknown setting '{setting}'")
     save_config(config, path)
-    return {"ok": True, "sync_theme": config["sync_theme"], "config_path": path}
+    result = {
+        "ok": True,
+        "sync_theme": config["sync_theme"],
+        "sync_mode": config["sync_mode"],
+        "custom_color": config["custom_color"],
+        "off_on_shutdown": config["off_on_shutdown"],
+        "config_path": path,
+    }
+    if apply_custom and config["sync_theme"] and config["sync_mode"] == "custom":
+        # A fixed colour is applied right away; a failing lamp must not
+        # make the saved setting look like it failed.
+        try:
+            applied = cmd_sync_theme(
+                argparse.Namespace(color=config["custom_color"], force=True, latest=False)
+            )
+            result["synced"] = applied.get("synced", [])
+        except Exception:
+            result["synced"] = []
+    return result
+
+
+def system_is_stopping(run=subprocess.run):
+    """True while the machine is shutting down, rebooting or halting."""
+
+    def systemctl(*cmd):
+        done = run(
+            ["systemctl", *cmd],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return done.stdout or ""
+
+    try:
+        if systemctl("is-system-running").strip() == "stopping":
+            return True
+        jobs = systemctl("list-jobs", "--no-legend")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(target in jobs for target in SHUTDOWN_TARGETS)
+
+
+def cmd_shutdown_hook(args):
+    """Turn every light off when the machine shuts down. Never fails."""
+    try:
+        config = load_config()
+        if not config["off_on_shutdown"]:
+            return {"ok": True, "skipped": "off_on_shutdown is off"}
+        lights = [d for d in config["devices"] if d["type"] == "light"]
+        if not lights:
+            return {"ok": True, "skipped": "no lights"}
+        if not system_is_stopping():
+            return {"ok": True, "skipped": "the system is not shutting down"}
+        _tinytuya()
+
+        def worker(device):
+            handle = _open(device, persist=True)
+            try:
+                run_light_action(device, handle, "off")
+                return {"name": device["name"], "online": True}
+            finally:
+                _close(handle)
+
+        results = _in_threads(lights, worker, SHUTDOWN_DEADLINE)
+        return {"ok": True, "off": [r["name"] for r in results if r.get("online")]}
+    except BaseException as exc:  # a hook must never block the shutdown
+        return {"ok": True, "skipped": f"{type(exc).__name__}: {exc}"}
 
 
 def _vacuum_dps_from_mapping(mapping):
@@ -772,8 +886,17 @@ def build_parser():
     )
 
     config = sub.add_parser("config", help="change settings")
-    config.add_argument("setting", choices=["sync_theme"])
-    config.add_argument("value", choices=["on", "off"])
+    config.add_argument(
+        "setting",
+        choices=["sync_theme", "sync_mode", "custom_color", "off_on_shutdown"],
+    )
+    config.add_argument(
+        "value", help="on|off, a sync mode (wallpaper|complementary|custom) or #rrggbb"
+    )
+
+    sub.add_parser(
+        "shutdown-hook", help="turn the lights off when the system shuts down (systemd)"
+    )
 
     imp = sub.add_parser("import", help="import devices.json from tinytuya wizard")
     imp.add_argument("path")
@@ -786,6 +909,7 @@ COMMANDS = {
     "vacuum": cmd_vacuum,
     "sync-theme": cmd_sync_theme,
     "config": cmd_config,
+    "shutdown-hook": cmd_shutdown_hook,
     "import": cmd_import,
 }
 
@@ -802,9 +926,12 @@ def run(argv):
 
 
 def main(argv=None):
-    result = run(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    result = run(argv)
     print(json.dumps(result, ensure_ascii=False))
     sys.stdout.flush()
+    if argv[:1] == ["shutdown-hook"]:
+        return 0  # never hold up the shutdown
     return 0 if result.get("ok") else 1
 
 
