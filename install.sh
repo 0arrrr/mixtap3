@@ -473,7 +473,7 @@ install_wallpapers() {
     log "Skipping bundled wallpapers (MIXTAP3_NO_WALLPAPERS)."
     return 0
   fi
-  if [ -d "$dir" ] && find "$dir" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' \) -print -quit | grep -q .; then
+  if [ -d "$dir" ] && find "$dir" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' \) -print -quit | grep -q .; then
     log "Wallpapers folder already has images, leaving it untouched."
     return 0
   fi
@@ -497,7 +497,7 @@ install_wallpapers() {
   fi
   mkdir -p "$work/extract"
   tar -xzf "$work/wallpapers.tar.gz" -C "$work/extract" --no-same-owner || { rm -rf "$work"; return 1; }
-  find "$work/extract" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' \) \
+  find "$work/extract" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.avif' \) \
     -exec mv -n -t "$dir" {} +
   rm -rf "$work"
 }

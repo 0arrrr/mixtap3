@@ -126,7 +126,7 @@ QtObject {
     }
 
     randomWallpaperProc: Process {
-        command: ["bash", "-c", "find ~/Pictures/Wallpapers -maxdepth 2 -type f 2>/dev/null | grep -iE '\\.(jpg|jpeg|png|webp|gif)$' | shuf -n 1"]
+        command: ["bash", "-c", "find ~/Pictures/Wallpapers -maxdepth 2 -type f 2>/dev/null | grep -iE '\\.(jpg|jpeg|png|webp|gif|avif)$' | shuf -n 1"]
         onExited: function(exitCode) {
             if (exitCode === 0) {
                 let path = randomWallOutput.text.trim();

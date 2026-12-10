@@ -14,6 +14,7 @@ Item {
     required property string filePath
     required property string rawPath
     required property string downloadUrl
+    required property string fallbackUrl
     readonly property bool isCurrent: ListView.isCurrentItem || (targetView && targetView.currentIndex === index)
     readonly property bool isApplied: {
         let cur = WallpaperManager.currentWallpaper ? WallpaperManager.currentWallpaper.trim() : "";
@@ -182,7 +183,8 @@ Item {
                     "name": delegateRoot.name,
                     "filePath": delegateRoot.filePath,
                     "rawPath": delegateRoot.rawPath,
-                    "downloadUrl": delegateRoot.downloadUrl
+                    "downloadUrl": delegateRoot.downloadUrl,
+                    "fallbackUrl": delegateRoot.fallbackUrl
                 });
             }
         }
