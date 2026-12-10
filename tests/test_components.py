@@ -80,6 +80,40 @@ class ManifestTests(unittest.TestCase):
         )
         self.assertEqual(warnings, [])
 
+    def test_component_packages_are_in_package_lists(self):
+        warnings = components.validate(
+            self.manifest, repo_root=REPO_ROOT, disabled=set()
+        )
+        self.assertFalse([w for w in warnings if "packages.txt" in w])
+
+    def test_package_missing_from_lists_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "packages.txt").write_text(
+                "# comment\n\nfoo\n", encoding="utf-8"
+            )
+            (root / "packages-aur.txt").write_text("bar\n", encoding="utf-8")
+            manifest = {
+                "demo": components.Component(
+                    id="demo",
+                    label="Demo",
+                    category="misc",
+                    core=False,
+                    paths=(),
+                    packages=("foo", "bar", "baz"),
+                    theme=(),
+                    font=(),
+                    reload="",
+                    description="",
+                )
+            }
+            warnings = components.validate(manifest, repo_root=root)
+        self.assertIn(
+            "demo: package baz is not in packages.txt or packages-aur.txt",
+            warnings,
+        )
+        self.assertFalse([w for w in warnings if "foo" in w or "bar" in w])
+
     def test_malformed_row_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "components.tsv"

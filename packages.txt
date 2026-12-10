@@ -51,6 +51,7 @@ pipewire-pulse
 python-gobject
 python-pygments
 python-pip
+python-pyte
 rfkill
 ripgrep
 starship

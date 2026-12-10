@@ -236,6 +236,18 @@ def write_disabled(
     return prefs_file
 
 
+def _read_package_list(path: Path) -> set[str]:
+    """Package names in a list, skipping blank and comment lines like the CLI."""
+    if not path.is_file():
+        return set()
+    names: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name = line.strip()
+        if name and not name.startswith("#"):
+            names.add(name)
+    return names
+
+
 def validate(
     manifest: dict[str, Component] | None = None,
     repo_root: Path | str | None = None,
@@ -279,6 +291,17 @@ def validate(
                         )
                     else:
                         mapped_config_dirs[config_name] = component.id
+
+        listed_packages = _read_package_list(
+            root / "packages.txt"
+        ) | _read_package_list(root / "packages-aur.txt")
+        for component in components.values():
+            for package in component.packages:
+                if package not in listed_packages:
+                    warnings.append(
+                        f"{component.id}: package {package} is not in "
+                        "packages.txt or packages-aur.txt"
+                    )
 
         if config_root.is_dir():
             for entry in sorted(config_root.iterdir()):
