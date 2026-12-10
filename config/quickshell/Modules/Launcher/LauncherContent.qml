@@ -379,12 +379,9 @@ Item {
             appsView.expandedIndex = -1;
 
         searchField.text = "";
-        if (AppState.launcherApps && AppState.launcherApps.length > 0) {
-            root.allApps = AppState.launcherApps;
-            buildResults("");
-        } else {
-            loadAppsProc.running = true;
-        }
+        // Always rescan the .desktop files: apps installed after the shell
+        // started (e.g. with paru) must show up without restarting Quickshell.
+        loadAppsProc.running = true;
         searchField.forceActiveFocus();
     }
 
@@ -404,7 +401,6 @@ Item {
             if (exitCode === 0) {
                 try {
                     let parsed = JSON.parse(appFetcherOutput.text);
-                    AppState.launcherApps = parsed;
                     root.allApps = parsed;
                     buildResults(searchField.text);
                 } catch (e) {
