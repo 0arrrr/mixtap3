@@ -23,6 +23,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::github;
 use crate::install::{enabled, strs, temp_dir, Ctx};
 use crate::manifest::Manifest;
 use crate::process;
@@ -170,65 +171,26 @@ fn release_arch() -> Option<&'static str> {
 
 fn install_engram_release(ctx: &Ctx) -> Option<PathBuf> {
     let arch = release_arch()?;
-    let release = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--retry",
-            "3",
-            "--connect-timeout",
-            "15",
-            ENGRAM_RELEASES,
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())?;
-    let release: Value = serde_json::from_slice(&release.stdout).ok()?;
-    let assets = release.get("assets")?.as_array()?;
-    let url_of = |predicate: &dyn Fn(&str) -> bool| {
-        assets.iter().find_map(|asset| {
-            let name = asset.get("name")?.as_str()?;
-            predicate(name)
-                .then(|| {
-                    asset
-                        .get("browser_download_url")?
-                        .as_str()
-                        .map(str::to_string)
-                })
-                .flatten()
-                .map(|url| (name.to_string(), url))
-        })
-    };
+    let release = github::fetch_latest(ENGRAM_RELEASES)?;
     let suffix = format!("_linux_{arch}.tar.gz");
-    let (archive_name, archive_url) = url_of(&|name: &str| name.ends_with(&suffix))?;
-    let checksums = url_of(&|name: &str| name.ends_with("checksums.txt"));
+    let archive = release.find_asset(|name| name.ends_with(&suffix))?;
+    let checksums = release.find_asset(|name| name.ends_with("checksums.txt"));
 
     let temp = temp_dir("mixtap3-engram").ok()?;
     let work = temp.path();
-    let download = |url: &str, name: &str| {
-        let target = work.join(name).to_string_lossy().to_string();
-        ctx.run(
-            "curl",
-            &strs([
-                "-fsSL",
-                "--retry",
-                "3",
-                "--connect-timeout",
-                "15",
-                "-o",
-                target.as_str(),
-                url,
-            ]),
-        )
-    };
-    if !download(&archive_url, &archive_name) {
+    if !github::download(ctx, &archive.url, &work.join(&archive.name)) {
         return None;
     }
-    if let Some((name, url)) = checksums {
-        if download(&url, &name)
+    if let Some(checksums) = checksums {
+        if github::download(ctx, &checksums.url, &work.join(&checksums.name))
             && !ctx.run_in(
                 "sha256sum",
-                &strs(["--check", "--ignore-missing", "--status", name.as_str()]),
+                &strs([
+                    "--check",
+                    "--ignore-missing",
+                    "--status",
+                    checksums.name.as_str(),
+                ]),
                 work,
             )
         {
@@ -236,7 +198,7 @@ fn install_engram_release(ctx: &Ctx) -> Option<PathBuf> {
             return None;
         }
     }
-    let archive = work.join(&archive_name).to_string_lossy().to_string();
+    let archive = work.join(&archive.name).to_string_lossy().to_string();
     let extract = work.join("extract");
     fs::create_dir_all(&extract).ok()?;
     let extract_string = extract.to_string_lossy().to_string();
@@ -252,7 +214,7 @@ fn install_engram_release(ctx: &Ctx) -> Option<PathBuf> {
     ) {
         return None;
     }
-    let binary = find_file(&extract, "engram")?;
+    let binary = github::find_file(&extract, "engram")?;
     let destination = ctx.home.join(".local/bin/engram");
     fs::create_dir_all(destination.parent()?).ok()?;
     let binary_string = binary.to_string_lossy().to_string();
@@ -262,20 +224,6 @@ fn install_engram_release(ctx: &Ctx) -> Option<PathBuf> {
         &strs(["-m755", binary_string.as_str(), destination_string.as_str()]),
     )
     .then_some(destination)
-}
-
-fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
-    for entry in fs::read_dir(dir).ok()?.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(found) = find_file(&path, name) {
-                return Some(found);
-            }
-        } else if path.file_name().is_some_and(|file| file == name) {
-            return Some(path);
-        }
-    }
-    None
 }
 
 /// Run `engram setup <agent>`, Engram's own integration (MCP entry, plugin and

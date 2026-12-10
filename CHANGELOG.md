@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in **Gentle Shell** component: installs the [Gentle Shell desktop](https://github.com/Gentleman-Programming/gentle-shell-gpui) from its latest GitHub release (SHA-256 verified, x86_64 only) into `~/.local/share/gentle-shell-gpui` with a menu entry, plus the `gentle-shell` agent (`gentle-pi`) via npm into `~/.local`. On first launch the app's own setup finishes the configuration.
+
 ### Changed
 
 - The computer no longer suspends after 20 minutes of inactivity. hypridle still locks the screen after 10 minutes and turns it off after 15; `config/hypr/hypridle.conf` shows how to bring idle suspend back.

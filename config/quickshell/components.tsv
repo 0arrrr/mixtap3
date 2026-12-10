@@ -20,6 +20,7 @@ cursor	Cursor theme	desktop	0		bibata-cursor-theme-bin	cursor			Cursor theme and
 font-sync	Font synchronization	desktop	0						System-wide font propagation to supported apps
 obsidian	Obsidian	apps	0			obsidian			Obsidian color snippet
 elcat-studio	Elcat Studio	apps	opt						Preview, adjust and record Elgato cameras, built from its Git repository (opt-in)
+gentle-shell	Gentle Shell	apps	opt		webkit2gtk-4.1,gtk3,gst-plugins-base,gst-plugins-good,gst-libav,libxkbcommon-x11,vulkan-icd-loader,nodejs,npm				Native desktop workspace for AI coding agents (Gentle Shell), installed from its GitHub release (opt-in)
 zen-browser	Zen Browser	browser	opt		zen-browser-bin				Privacy-focused Firefox-based web browser (opt-in)
 claude-code	Claude Code	ai	opt		claude-code				Claude Code CLI with the Mixtap3 agents, skills and Engram memory (opt-in)
 claude-desktop	Claude Desktop	ai	opt		claude-desktop				Claude desktop app with the Engram MCP server (opt-in)

@@ -13,6 +13,7 @@ use crate::aur;
 use crate::cassette::Step;
 use crate::cli::UpdateArgs;
 use crate::elcat;
+use crate::gentle;
 use crate::install::{self, Ctx};
 use crate::manifest::Manifest;
 use crate::prefs;
@@ -177,6 +178,7 @@ pub fn run(root: &Path, args: UpdateArgs) -> Result<u8> {
     install::configure_hwcontrol(&ctx, &manifest, &disabled, args.no_packages, &helper);
     install::configure_tuya(&ctx, &manifest, &disabled, args.no_packages);
     elcat::configure(&ctx, &manifest, &disabled, args.no_packages);
+    gentle::configure(&ctx, &manifest, &disabled, args.no_packages, true);
     update_node(&ctx, args.no_packages);
 
     ctx.section("Theme and desktop");
