@@ -10,10 +10,10 @@ Item {
 
     property bool clickable: true
     property real artSize: Constants.sizeXl
-    // Id from SettingsService.islandRightModuleCatalog ("music" or "controlCenter").
+    // "music" or "controlCenter"; mediaOrControl is resolved by the caller.
     property string moduleId: "controlCenter"
-    readonly property var info: SettingsService.islandRightModuleInfo(moduleId)
     readonly property bool showMedia: moduleId === "music"
+    readonly property string widgetId: showMedia ? "music" : "controlCenter"
 
     clip: true
 
@@ -104,7 +104,7 @@ Item {
     // Tune SVG Icon (Control Center)
     SvgIcon {
         anchors.centerIn: parent
-        icon: root.info ? root.info.icon : "tune"
+        icon: "tune"
         iconSize: Constants.sizeLg
         iconColor: Theme.fg
         visible: !root.showMedia
@@ -134,8 +134,7 @@ Item {
             if (mouse.button === Qt.RightButton && root.showMedia && MprisService.activePlayer) {
                 MprisService.activePlayer.togglePlaying();
             } else {
-                if (root.info && root.info.widget !== "")
-                    AppState.toggleWidget(root.info.widget);
+                AppState.toggleWidget(root.widgetId);
             }
         }
     }
