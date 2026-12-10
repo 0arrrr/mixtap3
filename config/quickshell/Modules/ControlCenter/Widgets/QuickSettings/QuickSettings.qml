@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell.Io
+import Quickshell.Services.Pipewire
 import qs.Core
 import qs.Core.Components
 import qs.Core.Services
@@ -17,8 +18,13 @@ Item {
     property int activePageIndex: 0
     property real extraExpandedHeight: 0
 
+    property bool outputListOpen: false
+    property bool inputListOpen: false
+
     function resetView() {
         root.activePageIndex = 0;
+        root.outputListOpen = false;
+        root.inputListOpen = false;
     }
 
     onQuickSettingsOpenChanged: {
@@ -169,24 +175,100 @@ Item {
                             isVisible: root.quickSettingsOpen
                         }
 
-                        VolumeSlider {
+                        RowLayout {
                             Layout.fillWidth: true
+                            spacing: Constants.sizeSm
+
+                            VolumeSlider {
+                                Layout.fillWidth: true
+                            }
+
+                            SvgIconButton {
+                                icon: "chevron-down"
+                                iconSize: Constants.sizeLg
+                                flat: true
+                                visible: AudioService.sinks.length > 1
+                                rotation: root.outputListOpen ? 180 : 0
+                                onClicked: {
+                                    root.outputListOpen = !root.outputListOpen;
+                                    if (root.outputListOpen)
+                                        root.inputListOpen = false;
+
+                                }
+
+                                Behavior on rotation {
+                                    NumberAnimation {
+                                        duration: Constants.animNormal
+                                        easing.type: Easing.OutCubic
+                                    }
+
+                                }
+
+                            }
+
                         }
 
-                        ThemedSlider {
-                            id: micSlider
-
+                        AudioDeviceList {
                             Layout.fillWidth: true
-                            isMuted: AudioService.micMuted
-                            value: AudioService.micVolume
-                            icon: AudioService.micMuted ? "microphone-off" : "microphone"
-                            onMoved: (val) => {
-                                if (AudioService.micMuted)
-                                    AudioService.setMicMuted(false);
+                            model: AudioService.sinks
+                            currentNode: Pipewire.defaultAudioSink
+                            isInput: false
+                            expanded: root.outputListOpen && AudioService.sinks.length > 1
+                            onSelected: root.outputListOpen = false
+                        }
 
-                                AudioService.setMicVolume(val);
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Constants.sizeSm
+
+                            ThemedSlider {
+                                id: micSlider
+
+                                Layout.fillWidth: true
+                                isMuted: AudioService.micMuted
+                                value: AudioService.micVolume
+                                icon: AudioService.micMuted ? "microphone-off" : "microphone"
+                                onMoved: (val) => {
+                                    if (AudioService.micMuted)
+                                        AudioService.setMicMuted(false);
+
+                                    AudioService.setMicVolume(val);
+                                }
+                                onIconClicked: AudioService.setMicMuted(!AudioService.micMuted)
                             }
-                            onIconClicked: AudioService.setMicMuted(!AudioService.micMuted)
+
+                            SvgIconButton {
+                                icon: "chevron-down"
+                                iconSize: Constants.sizeLg
+                                flat: true
+                                visible: AudioService.sources.length > 1
+                                rotation: root.inputListOpen ? 180 : 0
+                                onClicked: {
+                                    root.inputListOpen = !root.inputListOpen;
+                                    if (root.inputListOpen)
+                                        root.outputListOpen = false;
+
+                                }
+
+                                Behavior on rotation {
+                                    NumberAnimation {
+                                        duration: Constants.animNormal
+                                        easing.type: Easing.OutCubic
+                                    }
+
+                                }
+
+                            }
+
+                        }
+
+                        AudioDeviceList {
+                            Layout.fillWidth: true
+                            model: AudioService.sources
+                            currentNode: AudioService.source
+                            isInput: true
+                            expanded: root.inputListOpen && AudioService.sources.length > 1
+                            onSelected: root.inputListOpen = false
                         }
 
                     }

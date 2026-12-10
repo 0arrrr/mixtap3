@@ -9,6 +9,10 @@ Item {
     id: audioService
 
     readonly property var source: Pipewire.defaultAudioSource
+    readonly property var sink: Pipewire.defaultAudioSink
+    // Output and input devices, without app streams and monitor sources.
+    readonly property var sinks: Pipewire.nodes.values.filter((n) => n.audio && n.isSink && !n.isStream)
+    readonly property var sources: Pipewire.nodes.values.filter((n) => n.audio && !n.isSink && !n.isStream && !(n.name || "").endsWith(".monitor"))
     readonly property bool hasPhysicalMic: source !== null && source.audio !== null && (source.name ? !source.name.endsWith(".monitor") : true)
     readonly property int micVolume: (source && source.audio) ? Math.round(source.audio.volume * 100) : 0
     readonly property bool micMuted: (source && source.audio) ? source.audio.muted : true
@@ -57,6 +61,38 @@ Item {
         // reporting it, because the device overwrites it right after it
         // appears.
         micRestorePending = true;
+    }
+
+    function setDefaultSink(node) {
+        if (node)
+            Pipewire.preferredDefaultAudioSink = node;
+
+    }
+
+    function setDefaultSource(node) {
+        if (node)
+            Pipewire.preferredDefaultAudioSource = node;
+
+    }
+
+    function deviceLabel(node) {
+        if (!node)
+            return "";
+
+        return node.description || node.nickname || node.name || "";
+    }
+
+    // Only icons that exist in assets/: bluetooth, monitor (HDMI and
+    // DisplayPort), and the generic volume and microphone.
+    function deviceIcon(node, isInput) {
+        let text = node ? ((node.name || "") + " " + (node.description || "") + " " + (node.nickname || "")).toLowerCase() : "";
+        if (text.indexOf("bluez") >= 0 || text.indexOf("bluetooth") >= 0)
+            return "bluetooth";
+
+        if (!isInput && (text.indexOf("hdmi") >= 0 || text.indexOf("displayport") >= 0))
+            return "monitor";
+
+        return isInput ? "microphone" : "volume";
     }
 
     function setMicVolume(val) {
@@ -146,7 +182,7 @@ Item {
     }
 
     PwObjectTracker {
-        objects: [Pipewire.defaultAudioSource]
+        objects: [Pipewire.defaultAudioSource, Pipewire.defaultAudioSink].concat(audioService.sinks, audioService.sources)
     }
 
 }
