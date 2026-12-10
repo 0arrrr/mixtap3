@@ -28,6 +28,8 @@ PanelWindow {
     readonly property bool usesFloatingPopups: styleData.usesFloatingPopups
     readonly property bool isPill: styleData.isPill && !root.isGameMode
     readonly property QtObject activeHost: (SettingsService.barIslandMode && !root.isGameMode) ? barStrip : null
+    readonly property bool atBottom: SettingsService.barAtBottom
+    readonly property real slideOffset: atBottom ? 18 : -18
     readonly property bool needsFocus: (activeHost && activeHost.isOpen && activeHost.needsFocus)
 
     function triggerStyleSwitch() {
@@ -163,7 +165,7 @@ PanelWindow {
         NumberAnimation {
             target: barTranslate
             property: "y"
-            to: -18
+            to: root.slideOffset
             duration: Constants.animFast
             easing.type: Easing.OutQuad
         }
@@ -193,7 +195,7 @@ PanelWindow {
         NumberAnimation {
             target: barTranslate
             property: "y"
-            from: -18
+            from: root.slideOffset
             to: 0
             duration: Constants.animSlow
             easing.type: Easing.OutExpo
@@ -225,7 +227,7 @@ PanelWindow {
             NumberAnimation {
                 target: barTranslate
                 property: "y"
-                to: -18
+                to: root.slideOffset
                 duration: Constants.animFast
                 easing.type: Easing.OutQuad
             }
@@ -252,7 +254,7 @@ PanelWindow {
                 root.currentBarHeight = Qt.binding(() => {
                     return root.barSurface.barHeight;
                 });
-                barTranslate.y = -18;
+                barTranslate.y = root.slideOffset;
                 barStrip.scale = 0.94;
                 barStrip.opacity = 0;
             }
@@ -271,7 +273,7 @@ PanelWindow {
             NumberAnimation {
                 target: barTranslate
                 property: "y"
-                from: -18
+                from: root.slideOffset
                 to: 0
                 duration: Constants.animSlow
                 easing.type: Easing.OutExpo
@@ -343,10 +345,10 @@ PanelWindow {
             notificationService: root.notificationService
             mainPanelWidget: null
             x: root.isPill ? 0 : root.currentBarMarginSide
-            y: root.currentBarMarginTop
+            y: root.atBottom ? Math.round(root.height - root.currentBarMarginTop - height) : root.currentBarMarginTop
             width: root.isPill ? root.width : (root.width - root.currentBarMarginSide * 2)
             height: (SettingsService.barIslandMode && barStrip.currentHeight > 0) ? barStrip.currentHeight : root.currentBarHeight
-            transformOrigin: Item.Top
+            transformOrigin: root.atBottom ? Item.Bottom : Item.Top
             Component.onCompleted: {
                 root.isShellReady = true;
             }
@@ -384,7 +386,7 @@ PanelWindow {
             property bool isActive: root.hasExpandableHost && root.activeHost && root.activeHost.isOverlayActive
 
             x: isActive ? (root.activeHost.isOpen ? 0 : root.activeHost.blockX) : 0
-            y: isActive ? (root.activeHost.isOpen ? 0 : root.activeHost.blockY) : 0
+            y: isActive ? (root.activeHost.isOpen ? 0 : barStrip.y + root.activeHost.blockY) : 0
             width: isActive ? (root.activeHost.isOpen ? root.width : root.activeHost.blockWidth) : 0
             height: isActive ? (root.activeHost.isOpen ? root.height : root.activeHost.blockHeight) : 0
         }

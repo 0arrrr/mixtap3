@@ -72,7 +72,7 @@ IslandBackground {
 
     z: isTarget ? 10 : 1
     x: Math.round((islandContainer.width - width) / 2)
-    y: 0
+    y: SettingsService.barAtBottom && parent ? parent.height - height : 0
     width: baseW + (smoothPanelW - baseW) * openProgress
     height: baseH + (smoothPanelH - baseH) * openProgress
     radius: baseR + (smoothPanelR - baseR) * openProgress
@@ -271,7 +271,8 @@ IslandBackground {
 
             width: targetW > 0 ? targetW : parent.width
             height: targetH > 0 ? targetH : parent.height
-            anchors.top: parent.top
+            anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+            anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
             anchors.horizontalCenter: parent.horizontalCenter
             active: root.isTarget
             sourceComponent: islandComponents.getComponent(islandBar.effectivePanel)
@@ -352,7 +353,7 @@ IslandBackground {
     }
 
     transform: Translate {
-        y: root.isTranslated ? 4 : 0
+        y: root.isTranslated ? (SettingsService.barAtBottom ? -4 : 4) : 0
 
         Behavior on y {
             enabled: HyprlandService.enableAnimations

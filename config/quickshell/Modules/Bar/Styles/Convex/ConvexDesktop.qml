@@ -141,11 +141,12 @@ PanelWindow {
             property real switchOpacity: 1
 
             z: 20
-            anchors.top: parent.top
+            anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+            anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
             anchors.left: parent.left
             anchors.right: parent.right
             height: (activeItem && (activeItem.centerHeight || 0) > root.barHeight) ? activeItem.centerHeight : root.barHeight
-            transformOrigin: Item.Top
+            transformOrigin: SettingsService.barAtBottom ? Item.Bottom : Item.Top
             opacity: root.fsTransitionProg * switchOpacity
             visible: opacity > 0.01
             transform: [
@@ -212,7 +213,7 @@ PanelWindow {
         // Top border + Bar
         Region {
             x: 0
-            y: 0
+            y: SettingsService.barAtBottom ? root.height - (root.barHeight * root.fsTransitionProg) : 0
             width: root.isConvexMode ? root.width : 0
             height: root.isConvexMode ? (root.barHeight * root.fsTransitionProg) : 0
         }
@@ -220,7 +221,7 @@ PanelWindow {
         // Left border
         Region {
             x: 0
-            y: root.barHeight * root.fsTransitionProg
+            y: SettingsService.barAtBottom ? 0 : root.barHeight * root.fsTransitionProg
             width: root.isConvexMode ? (root.bezelSize * root.fsTransitionProg) : 0
             height: root.isConvexMode ? root.height : 0
         }
@@ -228,7 +229,7 @@ PanelWindow {
         // Right border
         Region {
             x: root.width - (root.bezelSize * root.fsTransitionProg)
-            y: root.barHeight * root.fsTransitionProg
+            y: SettingsService.barAtBottom ? 0 : root.barHeight * root.fsTransitionProg
             width: root.isConvexMode ? (root.bezelSize * root.fsTransitionProg) : 0
             height: root.isConvexMode ? root.height : 0
         }
@@ -236,7 +237,7 @@ PanelWindow {
         // Bottom border
         Region {
             x: root.bezelSize * root.fsTransitionProg
-            y: root.height - (root.bezelSize * root.fsTransitionProg)
+            y: SettingsService.barAtBottom ? 0 : root.height - (root.bezelSize * root.fsTransitionProg)
             width: root.isConvexMode ? (root.width - (2 * root.bezelSize * root.fsTransitionProg)) : 0
             height: root.isConvexMode ? (root.bezelSize * root.fsTransitionProg) : 0
         }
@@ -258,10 +259,12 @@ PanelWindow {
             readonly property real cW: (root.activeBarStyle === "convex" && barContainer.activeItem) ? (barContainer.activeItem.centerWidth || 0) : 0
             readonly property real cH: (root.activeBarStyle === "convex" && barContainer.activeItem) ? (barContainer.activeItem.centerHeight || 0) : 0
 
+            readonly property real notchH: cH + 16
+
             x: isConvexExpanded ? (cX - 8) : 0
-            y: 0
+            y: (isConvexExpanded && SettingsService.barAtBottom) ? (root.height - notchH) : 0
             width: isConvexExpanded ? (cW + 16) : 0
-            height: isConvexExpanded ? (cH + 16) : 0
+            height: isConvexExpanded ? notchH : 0
         }
 
     }

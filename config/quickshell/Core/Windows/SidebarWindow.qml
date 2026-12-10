@@ -111,7 +111,7 @@ Item {
             height: Math.round(smoothHeight)
             clip: true
             x: Math.round(root.positionAtLeft ? openX : (openX + smoothWidth - currentWidth))
-            y: root.alignTop ? Math.round(root.topOffset) : Math.round((_screenHeight - targetHeight) / 2)
+            y: root.alignTop ? Math.round(SettingsService.barAtBottom ? (_screenHeight - root.topOffset - smoothHeight) : root.topOffset) : Math.round((_screenHeight - targetHeight) / 2)
 
             MouseArea {
                 anchors.fill: parent

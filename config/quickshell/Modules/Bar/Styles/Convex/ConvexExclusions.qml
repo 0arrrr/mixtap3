@@ -26,7 +26,27 @@ Item {
         WlrLayershell.layer: WlrLayer.Bottom
         color: "transparent"
         focusable: false
-        WlrLayershell.exclusiveZone: root.isExclusionActive ? root.bezelSize : 0
+        WlrLayershell.exclusiveZone: root.isExclusionActive && !SettingsService.barAtBottom ? root.bezelSize : 0
+        implicitHeight: root.bezelSize
+
+        mask: Region {
+        }
+
+    }
+
+    PanelWindow {
+        // Twin of bottomExclusion: reserves the thin bezel at the top edge
+        // when the bar sits at the bottom. Always mapped, only the zone toggles.
+
+        id: topExclusion
+
+        anchors.top: true
+        anchors.left: true
+        anchors.right: true
+        WlrLayershell.layer: WlrLayer.Bottom
+        color: "transparent"
+        focusable: false
+        WlrLayershell.exclusiveZone: root.isExclusionActive && SettingsService.barAtBottom ? root.bezelSize : 0
         implicitHeight: root.bezelSize
 
         mask: Region {

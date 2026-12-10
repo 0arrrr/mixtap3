@@ -53,9 +53,12 @@ Item {
     ConvexBottomHost {
         id: bottomDrawer
 
+        edge: SettingsService.barAtBottom ? Qt.TopEdge : Qt.BottomEdge
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.bezelSize
+        anchors.top: SettingsService.barAtBottom ? parent.top : undefined
+        anchors.bottom: SettingsService.barAtBottom ? undefined : parent.bottom
+        anchors.topMargin: SettingsService.barAtBottom ? root.bezelSize : 0
+        anchors.bottomMargin: SettingsService.barAtBottom ? 0 : root.bezelSize
     }
 
 }

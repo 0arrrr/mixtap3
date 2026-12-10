@@ -35,6 +35,9 @@ Item {
     property string barStyle: "convex"
     property bool barIslandMode: barStyle === "island"
     property bool barConvexMode: barStyle === "convex"
+    property string barPosition: "top"
+    readonly property bool barAtBottom: barPosition === "bottom"
+    readonly property bool searchAtBottom: barConvexMode !== barAtBottom
     // Widgets per bar style and zone, see BarWidgetCatalog. Replaces the old
     // islandRightModules, islandShowWorkspaces and islandShowTray settings.
     property var barLayouts: BarWidgetCatalog.normalizeAll(null, {})
@@ -218,6 +221,10 @@ Item {
             saveSettings();
 
     }
+    onBarPositionChanged: {
+        if (settingsLoaded)
+            saveSettings();
+    }
     onBarLayoutsChanged: {
         if (settingsLoaded)
             saveSettings();
@@ -282,6 +289,7 @@ Item {
                 "cursorTheme": settingsService.cursorTheme,
                 "cursorSize": settingsService.cursorSize,
                 "barStyle": settingsService.barStyle,
+                "barPosition": settingsService.barPosition,
                 "barLayouts": settingsService.barLayouts,
                 "islandSinglePill": settingsService.islandSinglePill,
                 "numberOfWorkspaces": settingsService.numberOfWorkspaces
@@ -457,6 +465,8 @@ fi"];
                             else
                                 settingsService.barStyle = "convex";
                         }
+                        if (prefs.barPosition !== undefined)
+                            settingsService.barPosition = prefs.barPosition === "bottom" ? "bottom" : "top";
                         // The legacy island keys are only read to migrate them.
                         settingsService.barLayouts = BarWidgetCatalog.normalizeAll(prefs.barLayouts, prefs);
 

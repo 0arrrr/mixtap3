@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Bar at the bottom**: the bar can be placed at the bottom of the screen (Settings > Bar > Position). The sidebar, launcher, clipboard and wallpaper selector follow the new edge.
+
 - **Browser playback in the media widget**: the media widget also shows what plays in Firefox, Chromium, Brave and other browsers that publish MPRIS when your configured player is idle, and keeps showing it while paused. Controls the browser does not support (shuffle, repeat, previous, next) are disabled. Can be turned off in Settings > Integrations ("Show browser media").
 
 - **Wallpaper selector source switcher**: the wallpaper picker now has a Wallcrad/Wallspic/Wallhalla switch. Wallspic serves the `album/3840x2160` collection (plus text search) through a new `wallspic.py` helper speaking the same paginated TSV protocol, with infinite scroll where the source paginates; the colour filter row only applies to Wallcrad. Wallhalla returns as the original single-shot catalogue source, adapted to the shared protocol with local query filtering.

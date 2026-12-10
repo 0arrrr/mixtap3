@@ -76,7 +76,7 @@ Item {
 
             Layout.fillWidth: true
             Layout.preferredHeight: Constants.size4Xl
-            visible: !SettingsService.barConvexMode
+            visible: !SettingsService.searchAtBottom
         }
 
         Item {
@@ -127,7 +127,7 @@ Item {
                     visible: ClipboardService.filteredModel.count > 0
                     Keys.onPressed: function(event) {
                         if (event.key === Qt.Key_Down) {
-                            if (SettingsService.barConvexMode && clipboardView.currentIndex === ClipboardService.filteredModel.count - 1) {
+                            if (SettingsService.searchAtBottom && clipboardView.currentIndex === ClipboardService.filteredModel.count - 1) {
                                 searchField.forceActiveFocus();
                                 clipboardView.currentIndex = -1;
                             } else {
@@ -135,7 +135,7 @@ Item {
                             }
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Up) {
-                            if (!SettingsService.barConvexMode && clipboardView.currentIndex === 0) {
+                            if (!SettingsService.searchAtBottom && clipboardView.currentIndex === 0) {
                                 searchField.forceActiveFocus();
                                 clipboardView.currentIndex = -1;
                             } else {
@@ -284,7 +284,7 @@ Item {
 
             Layout.fillWidth: true
             Layout.preferredHeight: Constants.size4Xl
-            visible: SettingsService.barConvexMode
+            visible: SettingsService.searchAtBottom
         }
 
     }
@@ -292,7 +292,7 @@ Item {
     RowLayout {
         id: searchRow
 
-        parent: SettingsService.barConvexMode ? bottomSearchContainer : topSearchContainer
+        parent: SettingsService.searchAtBottom ? bottomSearchContainer : topSearchContainer
         anchors.fill: parent
         spacing: Constants.sizeXs
 

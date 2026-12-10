@@ -33,6 +33,25 @@ AppContainer {
                 SettingsService.barStyle = value;
             }
         }
+
+        SettingSegmented {
+            label: "Position"
+            description: "Place the bar at the top or bottom of the screen"
+            model: [
+                {
+                    "text": "Top",
+                    "value": "top"
+                },
+                {
+                    "text": "Bottom",
+                    "value": "bottom"
+                }
+            ]
+            currentValue: SettingsService.barPosition
+            onActivated: value => {
+                SettingsService.barPosition = value;
+            }
+        }
     }
 
     AppGroup {

@@ -22,13 +22,15 @@ Item {
     readonly property bool isExpanded: true
     readonly property string activeBarStyle: "convex"
 
-    anchors.top: parent.top
+    anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+    anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
     anchors.left: parent.left
     anchors.right: parent.right
     height: root.baseBarHeight
 
     ConvexShape {
-        anchors.top: parent.top
+        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
         anchors.left: parent.left
         anchors.right: parent.right
         height: Math.max(root.baseBarHeight, root.centerHeight)
@@ -47,7 +49,8 @@ Item {
         id: leftSection
 
         anchors.left: parent.left
-        anchors.top: parent.top
+        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
         height: root.baseBarHeight
         mainPanelWidget: root.mainPanelWidget
         notificationService: root.notificationService
@@ -59,7 +62,8 @@ Item {
     ConvexCenter {
         id: convexCenter
 
-        anchors.top: parent.top
+        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
         anchors.horizontalCenter: parent.horizontalCenter
         notificationService: root.notificationService
         mainBar: root
@@ -70,7 +74,8 @@ Item {
         id: rightSection
 
         anchors.right: parent.right
-        anchors.top: parent.top
+        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
         height: root.baseBarHeight
         notificationService: root.notificationService
         sidePadding: 36

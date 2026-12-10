@@ -426,8 +426,8 @@ Item {
             id: topSearchContainer
 
             Layout.fillWidth: true
-            Layout.preferredHeight: SettingsService.barConvexMode ? 0 : Constants.size4Xl
-            visible: !SettingsService.barConvexMode
+            Layout.preferredHeight: SettingsService.searchAtBottom ? 0 : Constants.size4Xl
+            visible: !SettingsService.searchAtBottom
         }
 
         Item {
@@ -547,8 +547,8 @@ Item {
             id: bottomSearchContainer
 
             Layout.fillWidth: true
-            Layout.preferredHeight: SettingsService.barConvexMode ? 40 : 0
-            visible: SettingsService.barConvexMode
+            Layout.preferredHeight: SettingsService.searchAtBottom ? 40 : 0
+            visible: SettingsService.searchAtBottom
         }
 
     }
@@ -556,7 +556,7 @@ Item {
     ThemedSearchBar {
         id: searchField
 
-        parent: SettingsService.barConvexMode ? bottomSearchContainer : topSearchContainer
+        parent: SettingsService.searchAtBottom ? bottomSearchContainer : topSearchContainer
         anchors.fill: parent
         preferredHeight: Constants.size4Xl
         placeholderText: "Search apps, > commands or math..."

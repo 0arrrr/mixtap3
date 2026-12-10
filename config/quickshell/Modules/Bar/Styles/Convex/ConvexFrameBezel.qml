@@ -19,14 +19,21 @@ Item {
     property real topBezelProg: 0
 
     anchors.fill: parent
-    anchors.topMargin: barHeight
+    anchors.topMargin: SettingsService.barAtBottom ? 0 : barHeight
+    anchors.bottomMargin: SettingsService.barAtBottom ? barHeight : 0
     opacity: (hasFrame && isShellReady) ? fsTransitionProg : 0
     visible: opacity > 0.001
     layer.enabled: false
 
     Shape {
+        id: frameShape
+
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
+        transform: Scale {
+            origin.y: frameShape.height / 2
+            yScale: SettingsService.barAtBottom ? -1 : 1
+        }
 
         ShapePath {
             strokeWidth: 0

@@ -129,7 +129,8 @@ Item {
     }
 
     anchors.horizontalCenter: parent.horizontalCenter
-    anchors.top: parent.top
+    anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+    anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
     implicitWidth: currentWidth
     width: currentWidth
     height: currentHeight
@@ -155,7 +156,8 @@ Item {
     Item {
         id: barContentContainer
 
-        anchors.top: parent.top
+        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.round(root.smoothIdleW)
         height: root.idleH
@@ -188,7 +190,8 @@ Item {
         isExpandedOpen: root.isOpen
         openProgress: root.openProgress
         notifProgress: root.notifProgress
-        anchors.top: parent.top
+        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.max(0, root.smoothNotifW - (root.flareW * 2) - 8)
         height: Math.max(0, root.smoothNotifH - 14)
@@ -211,7 +214,8 @@ Item {
     Item {
         id: osdLayer
 
-        anchors.top: parent.top
+        anchors.top: SettingsService.barAtBottom ? undefined : parent.top
+        anchors.bottom: SettingsService.barAtBottom ? parent.bottom : undefined
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.max(0, root.width - (root.flareW * 2) - Constants.sizeLg * 2)
         height: root.idleH

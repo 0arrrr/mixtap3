@@ -495,7 +495,7 @@ Item {
 
             Layout.fillWidth: true
             Layout.preferredHeight: 38
-            visible: !SettingsService.barConvexMode
+            visible: !SettingsService.searchAtBottom
         }
 
         Item {
@@ -732,7 +732,7 @@ Item {
 
             Layout.fillWidth: true
             Layout.preferredHeight: 38
-            visible: SettingsService.barConvexMode
+            visible: SettingsService.searchAtBottom
         }
 
     }
@@ -740,7 +740,7 @@ Item {
     ThemedSearchBar {
         id: searchField
 
-        parent: SettingsService.barConvexMode ? bottomSearchContainer : topSearchContainer
+        parent: SettingsService.searchAtBottom ? bottomSearchContainer : topSearchContainer
         anchors.fill: parent
         preferredHeight: 38
         placeholderText: "Search " + root.sourceLabel(root.source) + " wallpapers..."

@@ -75,6 +75,10 @@ Item {
 
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
+        transform: Scale {
+            origin.y: visibleShape.height / 2
+            yScale: SettingsService.barAtBottom ? -1 : 1
+        }
         layer.enabled: root.enableShadow && HyprlandService.hyprShadow && root.opacity > 0.001
         layer.smooth: root.enableShadow
         layer.samples: root.enableShadow ? 4 : 1

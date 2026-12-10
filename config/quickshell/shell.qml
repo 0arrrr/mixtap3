@@ -71,7 +71,7 @@ ShellRoot {
         WlrLayershell.layer: WlrLayer.Top
         // Game Mode has its own bar and exclusive zone. This metrics-only
         // surface must not reserve space on top of the gaming bar.
-        WlrLayershell.exclusionMode: root.isGaming ? ExclusionMode.Ignore : ExclusionMode.Auto
+        WlrLayershell.exclusionMode: (root.isGaming || SettingsService.barAtBottom) ? ExclusionMode.Ignore : ExclusionMode.Auto
         color: "transparent"
         focusable: false
         implicitHeight: !SettingsService.settingsLoaded ? 0 : (barMarginTop + barHeight)
@@ -79,6 +79,33 @@ ShellRoot {
 
         anchors {
             top: true
+            left: true
+            right: true
+        }
+
+        mask: Region {
+        }
+
+    }
+
+    PanelWindow {
+        id: barSurfaceBottom
+
+        readonly property int barHeight: BarStyleConfig.barHeight(SettingsService.barStyle)
+        readonly property int barMarginTop: BarStyleConfig.barMarginTop(SettingsService.barStyle)
+        readonly property int barMarginSide: BarStyleConfig.barMarginSide(SettingsService.barStyle)
+
+        WlrLayershell.layer: WlrLayer.Top
+        // Game Mode has its own bar and exclusive zone. This metrics-only
+        // surface must not reserve space on top of the gaming bar.
+        WlrLayershell.exclusionMode: (root.isGaming || !SettingsService.barAtBottom) ? ExclusionMode.Ignore : ExclusionMode.Auto
+        color: "transparent"
+        focusable: false
+        implicitHeight: !SettingsService.settingsLoaded ? 0 : (barMarginTop + barHeight)
+        visible: SettingsService.settingsLoaded
+
+        anchors {
+            bottom: true
             left: true
             right: true
         }

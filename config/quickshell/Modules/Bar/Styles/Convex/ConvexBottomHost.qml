@@ -16,7 +16,7 @@ Item {
     id: root
 
     property int edge: Qt.BottomEdge
-    readonly property bool isBottom: true
+    readonly property bool isBottom: !SettingsService.barAtBottom
     readonly property string activeWidgetId: {
         if (AppState.isWidgetOpen("launcher"))
             return "launcher";
@@ -194,7 +194,7 @@ Item {
             root.close();
         }
         x: Math.round((root.width - currentWidth) / 2)
-        y: Math.round(smoothHeight - currentHeight)
+        y: SettingsService.barAtBottom ? 0 : Math.round(smoothHeight - currentHeight)
 
         ConvexDrawerShape {
             id: bg
@@ -211,8 +211,10 @@ Item {
 
             sourceComponent: root.activeSourceComponent
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: Math.round(root.safeMarginY / 2)
+            anchors.top: SettingsService.barAtBottom ? parent.top : undefined
+            anchors.bottom: SettingsService.barAtBottom ? undefined : parent.bottom
+            anchors.topMargin: SettingsService.barAtBottom ? Math.round(root.safeMarginY / 2) : 0
+            anchors.bottomMargin: SettingsService.barAtBottom ? 0 : Math.round(root.safeMarginY / 2)
             width: root.contentWidth
             height: root.contentHeight
             opacity: (root.isClosing ? Math.min(1, Math.max(0, (root.openProgress - 0.4) / 0.6)) : Math.min(1, Math.max(0, (root.openProgress - 0.2) / 0.8))) * root.contentCrossFade

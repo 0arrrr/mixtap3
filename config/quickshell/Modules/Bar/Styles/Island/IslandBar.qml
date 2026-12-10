@@ -57,12 +57,12 @@ Item {
     }
     readonly property real blockY: {
         if (activeIslandTarget === "left")
-            return leftPill.y + (leftPill.isTranslated ? 4 : 0);
+            return leftPill.y + (leftPill.isTranslated ? (SettingsService.barAtBottom ? -4 : 4) : 0);
 
         if (activeIslandTarget === "right")
-            return rightPill.y + (rightPill.isTranslated ? 4 : 0);
+            return rightPill.y + (rightPill.isTranslated ? (SettingsService.barAtBottom ? -4 : 4) : 0);
 
-        return centerPill.y + (centerPill.isTranslated ? 4 : 0);
+        return centerPill.y + (centerPill.isTranslated ? (SettingsService.barAtBottom ? -4 : 4) : 0);
     }
     readonly property real blockWidth: {
         if (activeIslandTarget === "left")
@@ -328,6 +328,11 @@ Item {
                 AppState.closeWidget(AppState.activeWidget);
 
             islandBar.syncDimensions();
+        }
+
+        function onBarPositionChanged() {
+            if (islandBar.isOpen || islandBar.isRemoving)
+                islandBar.closeImmediately();
         }
 
         function onIslandSinglePillChanged() {
