@@ -38,8 +38,8 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mixtap3"
 # (cachyos-tui-install.sh), pinned to a revision of its gist and checked against
 # its SHA-256. MIXTAP3_OS_SCRIPT_URL picks another script; a gist page URL works
 # too and is turned into the raw URL of the gist's first file.
-DEFAULT_OS_SCRIPT_URL="https://gist.githubusercontent.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae/raw/16fea04ccc5ef10951483b696de42aae877d2b04/cachyos-tui-install.sh"
-DEFAULT_OS_SCRIPT_SHA256="87b571fdba171498fc0e033aa417d1229d1ac5390c9940c459fe792a8dae3824"
+DEFAULT_OS_SCRIPT_URL="https://gist.githubusercontent.com/oarpy/2d6de1e387d8b96ecb72f608fa0838ae/raw/271c1fa4cab4333404222a91a2c349b94ed5aa37/cachyos-tui-install.sh"
+DEFAULT_OS_SCRIPT_SHA256="f1b4ec11116dc9c439c47a52e84de32295ea9572ca779db4cc12a055030b9471"
 OS_SCRIPT_URL="${MIXTAP3_OS_SCRIPT_URL:-$DEFAULT_OS_SCRIPT_URL}"
 TARGET_ROOT="${MIXTAP3_TARGET_ROOT:-/mnt}"
 # Root partition of the new system, when the OS install script reports it.
@@ -223,9 +223,9 @@ os_script_chains() {
     grep -q '^root_dev()' "$1" && grep -q '^ui_yesno()' "$1" && grep -q '^ui_msg()' "$1"
 }
 
-# Runs the CachyOS TUI installer with these changes: its one-shot network probe
-# is skipped (the bootstrap has just checked the mirrors, with retries), and
-# when it finishes it writes its root partition to a file instead of offering
+# Runs the CachyOS TUI installer with these changes: the one-shot network probe
+# of its older revisions (a single HEAD request) is skipped, since the
+# bootstrap has just checked the mirrors with retries, and when it finishes it writes its root partition to a file instead of offering
 # to reboot, so Mixtap3 can be installed before the reboot. Everything else is
 # the script as it is.
 write_os_runner() {
