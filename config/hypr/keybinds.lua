@@ -14,6 +14,15 @@ hl.bind(
 		"if command -v zen-browser; then zen-browser; elif command -v brave; then brave; elif command -v firefox; then firefox; elif command -v chromium; then chromium; else google-chrome-stable; fi"
 	)
 )
+-- # Open OpenCode
+hl.bind("CTRL + ALT + O", hl.dsp.exec_cmd("kitty -e opencode"))
+-- # Open Claude Desktop
+hl.bind(
+	"CTRL + ALT + C",
+	hl.dsp.exec_cmd(
+		"if command -v claude-desktop; then claude-desktop; else notify-send 'Mixtap3' 'Claude Desktop no está instalado (componente claude-desktop)'; fi"
+	)
+)
 
 -- ## Window Management
 
@@ -139,8 +148,6 @@ hl.bind("CTRL + ALT + M", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_
 hl.bind("CTRL + ALT + N", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_notificationsCenter"))
 -- # Toggle System Usage
 hl.bind("CTRL + ALT + F", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_systemUsage"))
--- # Toggle Calendar
-hl.bind("CTRL + ALT + C", hl.dsp.exec_cmd("socat - UNIX-CONNECT:/tmp/quickshell_calendar"))
 
 -- ## Quickshell Apps
 
