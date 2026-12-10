@@ -412,7 +412,7 @@ All desktop styles share a cohesive, shared set of utilities:
 | `CTRL + ALT + M`  | Music player        |
 | `CTRL + ALT + N`  | Notification Center |
 | `CTRL + ALT + F`  | System Usage        |
-| `CTRL + ALT + C`  | Calendar            |
+| `CTRL + ALT + C`  | Claude Desktop      |
 | `CTRL + ALT + T`  | Pomodoro            |
 | `CTRL + ALT + W`  | Wallpaper Selector  |
 | `CTRL + ALT + H`  | Smart home (Tuya)   |
