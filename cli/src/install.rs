@@ -167,6 +167,7 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
     ctx.section("System integration");
     configure_ddc(&ctx, &manifest, &disabled);
     configure_battery(&ctx, &manifest, &disabled, args.no_packages, &helper);
+    configure_hwcontrol(&ctx, &manifest, &disabled, args.no_packages, &helper);
 
     ctx.section("Dotfiles");
     backup_dotfiles(&ctx, &manifest, &disabled)?;
@@ -805,6 +806,13 @@ pub(crate) fn configure_ddc(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<
         ctx.warn("Could not load i2c-dev now; it will load after the reboot.");
     }
 
+    ensure_i2c_group(ctx);
+}
+
+/// Add the user to the i2c group, which OpenRGB (motherboard SMBus
+/// devices) and DDC/CI monitors need. Shared by the ddc and hwcontrol
+/// components.
+fn ensure_i2c_group(ctx: &Ctx) {
     if user_in_group("i2c") {
         ctx.ok(&format!("User {} is already in the i2c group.", ctx.user));
     } else {
@@ -930,6 +938,214 @@ pub(crate) fn configure_battery(
 /// the home directory, so the rule cannot be turned into root access.
 fn battery_sudoers_rule(user: &str) -> String {
     format!("{user} ALL=(ALL) NOPASSWD: {BATTERY_HELPER_PATH}\n")
+}
+
+/// User unit that re-applies the saved RGB settings at login. Fan
+/// settings need no unit: the CoolerControl daemon persists them.
+const HWCONTROL_USER_UNIT: &str = "mixtap3-hwcontrol.service";
+
+/// Long-running OpenRGB SDK server. A plain `openrgb` invocation
+/// re-detects every device (~20 s here); with the server up, commands
+/// autoconnect to it and answer in milliseconds.
+const OPENRGB_SERVER_UNIT: &str = "mixtap3-openrgb-server.service";
+
+/// Build the user unit that runs `hwcontrol.py apply` at login.
+fn hwcontrol_user_unit(helper_path: &Path) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Mixtap3 hwcontrol: re-apply saved RGB settings\n\
+         After=default.target {OPENRGB_SERVER_UNIT}\n\
+         Requires={OPENRGB_SERVER_UNIT}\n\
+         \n\
+         [Service]\n\
+         Type=oneshot\n\
+         ExecStart=/usr/bin/python3 {} apply\n\
+         \n\
+         [Install]\n\
+         WantedBy=default.target\n",
+        helper_path.display()
+    )
+}
+
+/// Build the user unit that keeps the OpenRGB SDK server running.
+fn hwcontrol_server_unit() -> &'static str {
+    "[Unit]\n\
+     Description=Mixtap3 hwcontrol: OpenRGB SDK server (fast RGB commands)\n\
+     After=default.target\n\
+     \n\
+     [Service]\n\
+     Type=simple\n\
+     ExecStart=/usr/bin/openrgb --server\n\
+     Restart=on-failure\n\
+     \n\
+     [Install]\n\
+     WantedBy=default.target\n"
+}
+
+/// True when a motherboard SuperIO hwmon chip with a PWM channel is
+/// already visible (in-tree driver loaded), so fans need no DKMS driver.
+fn has_motherboard_fan_hwmon() -> bool {
+    let Ok(entries) = fs::read_dir("/sys/class/hwmon") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Ok(name) = fs::read_to_string(dir.join("name")) else {
+            continue;
+        };
+        let name = name.trim();
+        let superio = name.starts_with("nct")
+            || matches!(
+                name,
+                "it87" | "it8665" | "it8692" | "w83627hf" | "w83687thf"
+            );
+        if superio && dir.join("pwm1").exists() {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn configure_hwcontrol(
+    ctx: &Ctx,
+    manifest: &Manifest,
+    disabled: &BTreeSet<String>,
+    no_packages: bool,
+    helper: &str,
+) {
+    if !enabled(manifest, disabled, "hwcontrol") {
+        ctx.info("Skipping RGB & fan control (hwcontrol component disabled).");
+        return;
+    }
+
+    ctx.info("Configuring RGB lighting and fan control (hwcontrol)...");
+    if ctx.dry_run {
+        println!(
+            "[dry-run] would enable coolercontrold, add {} to the i2c group, load the SuperIO fan driver if needed and install the {} user service",
+            ctx.user, HWCONTROL_USER_UNIT
+        );
+        return;
+    }
+
+    // OpenRGB reaches motherboard SMBus RGB chips and DDC/CI over /dev/i2c-*.
+    ensure_i2c_group(ctx);
+    if !ctx.write_root_file("/etc/modules-load.d/i2c-dev.conf", "i2c-dev\n", "0644") {
+        ctx.warn("Could not write /etc/modules-load.d/i2c-dev.conf.");
+    }
+    if !ctx.chroot {
+        let _ = ctx.run("sudo", &strs(["modprobe", "i2c-dev"]));
+    }
+
+    // Fans go through the CoolerControl daemon (root service, persists
+    // settings on its own, also covers GPU and USB AIO devices).
+    if ctx.chroot {
+        if !ctx.run(
+            "sudo",
+            &strs(["systemctl", "enable", "coolercontrold.service"]),
+        ) {
+            ctx.warn("Could not enable coolercontrold.service. Run: sudo systemctl enable --now coolercontrold.service");
+        }
+    } else if !ctx.run(
+        "sudo",
+        &strs(["systemctl", "enable", "--now", "coolercontrold.service"]),
+    ) {
+        ctx.warn("Could not enable coolercontrold.service. Run: sudo systemctl enable --now coolercontrold.service");
+    }
+
+    // Many AM5 boards (Nuvoton NCT6687 family) have no in-tree driver:
+    // probe with the daemon first, then fall back to the DKMS driver.
+    if has_motherboard_fan_hwmon() {
+        ctx.ok("Motherboard fan controller already visible to hwmon.");
+    } else {
+        ctx.info("No motherboard fan controller detected yet, probing SuperIO drivers...");
+        if process::which("coolercontrold").is_some() {
+            let _ = ctx.run("sudo", &strs(["coolercontrold", "detect", "--load"]));
+        }
+        if has_motherboard_fan_hwmon() {
+            ctx.ok("Motherboard fan controller detected.");
+        } else if no_packages {
+            ctx.warn(
+                "Skipping the NCT6687 DKMS driver (--no-packages). Fans on NCT6687 boards need it: install nct6687d-dkms-git from the AUR and run `sudo modprobe nct6687`.",
+            );
+        } else {
+            ctx.info("Installing the NCT6687 DKMS driver (nct6687d-dkms-git)...");
+            if ctx.run(
+                helper,
+                &strs(["-S", "--needed", "--noconfirm", "nct6687d-dkms-git"]),
+            ) {
+                // The in-kernel nct6683 also binds this chip and wins at
+                // boot when sensors-detect configures it; keep it out.
+                ctx.write_root_file(
+                    "/etc/modprobe.d/mixtap3-nct6683.conf",
+                    "blacklist nct6683\n",
+                    "0644",
+                );
+                if ctx.write_root_file(
+                    "/etc/modules-load.d/mixtap3-nct6687.conf",
+                    "nct6687\n",
+                    "0644",
+                ) {
+                    ctx.ok("nct6687 will be loaded on boot.");
+                }
+                let _ = ctx.run("sudo", &strs(["modprobe", "-r", "nct6683"]));
+                if ctx.chroot {
+                    ctx.info("nct6687 will load on the first boot.");
+                } else if ctx.run("sudo", &strs(["modprobe", "nct6687"])) {
+                    ctx.ok("nct6687 loaded; motherboard fans are now detected.");
+                } else {
+                    ctx.warn(
+                        "Could not load nct6687 now (Secure Boot may need the DKMS MOK key enrolled); it will load after a reboot.",
+                    );
+                }
+            } else {
+                ctx.warn(
+                    "Could not install nct6687d-dkms-git. Install it manually (`yay -S nct6687d-dkms-git`) if your board uses an NCT6687 SuperIO chip; see https://docs.coolercontrol.org/devices/motherboards.html",
+                );
+            }
+        }
+    }
+
+    // Keep an OpenRGB server running so panel commands are instant,
+    // and re-apply the saved RGB state at every login.
+    let helper_path = ctx
+        .home
+        .join(".config/quickshell/Scripts/system/hwcontrol.py");
+    let unit_dir = ctx.home.join(".config/systemd/user");
+    let unit_path = unit_dir.join(HWCONTROL_USER_UNIT);
+    let server_unit_path = unit_dir.join(OPENRGB_SERVER_UNIT);
+    let unit_ok = fs::create_dir_all(&unit_dir).is_ok()
+        && fs::write(&server_unit_path, hwcontrol_server_unit()).is_ok()
+        && fs::write(&unit_path, hwcontrol_user_unit(&helper_path)).is_ok();
+    if !unit_ok {
+        ctx.warn(
+            "Could not install the hwcontrol user units. RGB settings will not be re-applied at login.",
+        );
+    } else if ctx.chroot {
+        ctx.info("The OpenRGB server and RGB apply services will be enabled on the first boot.");
+    } else {
+        let _ = ctx.run("systemctl", &strs(["--user", "daemon-reload"]));
+        let server_ok = ctx.run(
+            "systemctl",
+            &strs(["--user", "enable", "--now", OPENRGB_SERVER_UNIT]),
+        );
+        if !server_ok {
+            ctx.warn(&format!(
+                "Could not enable {OPENRGB_SERVER_UNIT}. Run: systemctl --user enable --now {OPENRGB_SERVER_UNIT}"
+            ));
+        }
+        if ctx.run(
+            "systemctl",
+            &strs(["--user", "enable", HWCONTROL_USER_UNIT]),
+        ) {
+            ctx.ok(
+                "OpenRGB server running; RGB commands are instant and settings re-apply at login.",
+            );
+        } else {
+            ctx.warn(&format!(
+                "Could not enable {HWCONTROL_USER_UNIT}. Run: systemctl --user enable --now {HWCONTROL_USER_UNIT}"
+            ));
+        }
+    }
 }
 
 fn backup_dotfiles(ctx: &Ctx, manifest: &Manifest, disabled: &BTreeSet<String>) -> Result<()> {
@@ -2284,6 +2500,28 @@ mod tests {
             !rule.contains("/home/"),
             "the passwordless rule must not point into the home directory: {rule:?}"
         );
+    }
+
+    #[test]
+    fn hwcontrol_unit_applies_saved_rgb_at_login() {
+        let unit = hwcontrol_user_unit(Path::new(
+            "/home/test/.config/quickshell/Scripts/system/hwcontrol.py",
+        ));
+        assert!(
+            unit.contains(
+                "ExecStart=/usr/bin/python3 /home/test/.config/quickshell/Scripts/system/hwcontrol.py apply\n"
+            ),
+            "unit must run the deployed helper: {unit:?}"
+        );
+        assert!(unit.contains("WantedBy=default.target"));
+        assert!(unit.contains("Requires=mixtap3-openrgb-server.service"));
+    }
+
+    #[test]
+    fn hwcontrol_server_unit_runs_the_openrgb_server() {
+        let unit = hwcontrol_server_unit();
+        assert!(unit.contains("ExecStart=/usr/bin/openrgb --server\n"));
+        assert!(unit.contains("Restart=on-failure"));
     }
 
     #[test]

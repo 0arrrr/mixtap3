@@ -49,7 +49,7 @@ Where they go:
 
 | | Claude Code / Claude Desktop | OpenCode |
 | --- | --- | --- |
-| Agents | `~/.claude/agents/mixtap3-*.md` | `~/.config/opencode/agents/mixtap3-*.md` (orchestrator as primary agent, the rest as subagents, with the same model tier) |
+| Agents | `~/.claude/agents/mixtap3-*.md` | `~/.config/opencode/agents/mixtap3-*.md` (orchestrator as primary agent, the rest as subagents, mapped to free OpenCode models by tier: Opus → Muse Ember 1.1 Free, Sonnet → DeepSeek V4.1 Flash Free, Haiku → Nemotron 3.5 Lightning Free) |
 | Skills | `~/.claude/skills/mixtap3-*` | read from `~/.claude/skills`, or `~/.config/opencode/skills` when Claude is not selected |
 | Instructions | `~/.claude/CLAUDE.md` | `~/.config/opencode/AGENTS.md` |
 | Default agent | `"agent": "mixtap3-orchestrator"`, `"model": "opus"` in `~/.claude/settings.json` when you had not set them | pick `mixtap3-orchestrator` with Tab |

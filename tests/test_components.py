@@ -140,7 +140,7 @@ class PreferenceTests(unittest.TestCase):
         opt_in = {c.id for c in self.manifest.values() if c.opt_in}
         self.assertEqual(
             opt_in,
-            {"zen-browser", "claude-code", "claude-desktop", "opencode", "tuya"},
+            {"zen-browser", "claude-code", "claude-desktop", "opencode", "tuya", "hwcontrol"},
         )
         disabled = components.effective_disabled(self.manifest, self.prefs)
         self.assertEqual(disabled, opt_in)
