@@ -19,6 +19,8 @@ import contextlib
 import fcntl
 import json
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -35,18 +37,23 @@ PHASES = {"plan": "planning", "implement": "implementing"}
 STARTING_GRACE = 30  # seconds a card may wait for its worker to record a pid
 HISTORY_LIMIT = 50
 LOG_TAIL_BYTES = 20000
+KILL_WAIT = 3.0  # seconds between SIGTERM and SIGKILL
+ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 
+PLAN_TAIL = "Write the complete plan as your final message. Do not call ExitPlanMode."
 PLAN_PROMPT = (
     "Idea: {title}\n\n{notes}\n\n"
     "Produce a concise, step-by-step implementation plan. "
-    "Do not modify any files."
+    "Do not modify any files. "
+    + PLAN_TAIL
 )
 PLAN_FEEDBACK_PROMPT = (
     "Idea: {title}\n\n{notes}\n\n"
     "Previous plan:\n{plan}\n\n"
     "The user rejected or asked to revise it. Feedback: {feedback}\n\n"
     "Produce a concise, step-by-step implementation plan. "
-    "Do not modify any files."
+    "Do not modify any files. "
+    + PLAN_TAIL
 )
 IMPLEMENT_PROMPT = (
     "Idea: {title}\n\n{notes}\n\n"
@@ -56,29 +63,43 @@ IMPLEMENT_PROMPT = (
 )
 
 # One entry per agent CLI. `plan` and `implement` are argument arrays where
-# "{prompt}" is replaced by the prompt (a single argv element).
+# "{prompt}" is replaced by the prompt (a single argv element) and
+# "{output_file}" by a private file the agent writes its final message to.
+# `output` says how the stored text is obtained: "text" (stdout), "claude-json"
+# (the `result` field of --output-format json) or "file" (the output file).
+# Extra arguments for an agent come from MIXTAP3_IDEAS_<ID>_ARGS (shlex).
 AGENTS = {
     "claude": {
         "label": "Claude Code",
         "binary": "claude",
-        "plan": ["claude", "-p", "{prompt}", "--permission-mode", "plan"],
-        "implement": ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"],
+        "output": "claude-json",
+        "plan": ["claude", "-p", "{prompt}", "--output-format", "json", "--permission-mode", "plan"],
+        "implement": ["claude", "-p", "{prompt}", "--output-format", "json", "--permission-mode", "acceptEdits"],
     },
     "opencode": {
         "label": "OpenCode",
         "binary": "opencode",
+        "output": "text",
         "plan": ["opencode", "run", "--agent", "plan", "{prompt}"],
         "implement": ["opencode", "run", "--agent", "build", "{prompt}"],
     },
     "codex": {
         "label": "Codex",
         "binary": "codex",
-        "plan": ["codex", "exec", "--sandbox", "read-only", "{prompt}"],
-        "implement": ["codex", "exec", "--full-auto", "{prompt}"],
+        "output": "file",
+        "plan": [
+            "codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check",
+            "--output-last-message", "{output_file}", "{prompt}",
+        ],
+        "implement": [
+            "codex", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check",
+            "--output-last-message", "{output_file}", "{prompt}",
+        ],
     },
     "gemini": {
         "label": "Gemini CLI",
         "binary": "gemini",
+        "output": "text",
         "plan": ["gemini", "-p", "{prompt}"],
         "implement": ["gemini", "-p", "{prompt}", "--approval-mode", "auto_edit"],
     },
@@ -112,6 +133,21 @@ def log_path(card_id, command):
     return os.path.join(logs_dir(), f"{card_id}-{command}.log")
 
 
+def err_path(card_id, command):
+    return os.path.join(logs_dir(), f"{card_id}-{command}.err.log")
+
+
+def out_path(card_id, command):
+    return os.path.join(logs_dir(), f"{card_id}-{command}.out")
+
+
+def scratch_dir(card_id):
+    path = os.path.join(ideas_dir(), "work", card_id)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
+
+
 def ensure_dirs():
     os.makedirs(ideas_dir(), mode=0o700, exist_ok=True)
     os.makedirs(logs_dir(), mode=0o700, exist_ok=True)
@@ -129,12 +165,26 @@ def installed_agents():
     ]
 
 
-def build_command(agent, command, prompt):
+def extra_args(agent):
+    """User supplied extra arguments (MIXTAP3_IDEAS_<AGENT>_ARGS), as a list."""
+    raw = os.environ.get(f"MIXTAP3_IDEAS_{agent.upper()}_ARGS", "")
+    try:
+        return shlex.split(raw)
+    except ValueError as exc:
+        raise IdeasError(f"Bad MIXTAP3_IDEAS_{agent.upper()}_ARGS: {exc}") from exc
+
+
+def build_command(agent, command, prompt, output_file=""):
     """Argument array for `command` ("plan" or "implement") of `agent`."""
     spec = AGENTS.get(agent)
     if spec is None:
         raise IdeasError(f"Unknown agent: {agent}")
-    return [prompt if part == "{prompt}" else part for part in spec[command]]
+    values = {"{prompt}": prompt, "{output_file}": output_file}
+    return [values.get(part, part) for part in spec[command]] + extra_args(agent)
+
+
+def strip_ansi(text):
+    return ANSI_RE.sub("", text)
 
 
 # ----------------------------------------------------------------- board
@@ -143,17 +193,24 @@ def empty_board():
     return {"version": BOARD_VERSION, "cards": []}
 
 
+def load_json(path):
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict) or not isinstance(data.get("cards"), list):
+        raise ValueError("malformed board")
+    return data
+
+
 def read_board():
     try:
-        with open(board_path(), encoding="utf-8") as handle:
-            data = json.load(handle)
+        return load_json(board_path())
     except FileNotFoundError:
         return empty_board()
     except (OSError, ValueError) as exc:
-        raise IdeasError(f"Cannot read the board: {exc}") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("cards"), list):
-        raise IdeasError("The board file is malformed")
-    return data
+        try:
+            return load_json(board_path() + ".bak")
+        except (OSError, ValueError):
+            raise IdeasError(f"Cannot read the board: {exc}") from exc
 
 
 def write_board(data):
@@ -163,7 +220,15 @@ def write_board(data):
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle, indent=2, ensure_ascii=False)
             handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
         os.chmod(tmp, 0o600)
+        if os.path.exists(board_path()):
+            # Keep the previous version, replaced atomically as well.
+            bak_tmp = tmp + ".bak"
+            shutil.copyfile(board_path(), bak_tmp)
+            os.chmod(bak_tmp, 0o600)
+            os.replace(bak_tmp, board_path() + ".bak")
         os.replace(tmp, board_path())
     except BaseException:
         with contextlib.suppress(OSError):
@@ -203,21 +268,35 @@ def record(card, new_status, note=""):
     card["updated"] = now()
 
 
-def pid_alive(pid):
+def proc_start(pid):
+    """Start time of a process in clock ticks (/proc/<pid>/stat field 22)."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+            return int(handle.read().rsplit(")", 1)[1].split()[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def pid_alive(pid, start=None):
+    """True while `pid` is a live process; with `start`, the same process."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        pass
     except (OSError, OverflowError, ValueError):
         return False
-    # A zombie still answers kill(0); treat it as gone.
     try:
         with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
-            return handle.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except (OSError, IndexError):
-        return True
+            fields = handle.read().rsplit(")", 1)[1].split()
+        if fields[0] == "Z":
+            return False  # zombie
+        if start is not None and int(fields[19]) != start:
+            return False  # the pid was reused
+    except (OSError, IndexError, ValueError):
+        pass
+    return True
 
 
 def clear_stale(data):
@@ -228,12 +307,14 @@ def clear_stale(data):
             continue
         pid = card.get("pid")
         if pid:
-            stale = not pid_alive(pid)
+            stale = not pid_alive(pid, card.get("pid_start"))
         else:
             stale = now() - card.get("started", card.get("updated", 0)) > STARTING_GRACE
         if stale:
             card["running"] = None
             card["pid"] = None
+            card["pid_start"] = None
+            card["run_id"] = None
             card["error"] = card.get("error") or "The agent stopped unexpectedly"
             card["updated"] = now()
             changed = True
@@ -241,7 +322,12 @@ def clear_stale(data):
 
 
 def check_workdir(path):
-    path = os.path.abspath(os.path.expanduser(path or "~"))
+    if not path:
+        return ""  # a private scratch folder is used when the card runs
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        raise IdeasError(f"The directory must be an absolute path: {path}")
+    path = os.path.normpath(path)
     if not os.path.isdir(path):
         raise IdeasError(f"Directory does not exist: {path}")
     return path
@@ -322,25 +408,40 @@ def cmd_edit(args):
     return {"ok": True, "card": card}
 
 
-def kill_group(pid):
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
+def kill_group(pid, start=None):
+    """SIGTERM the worker's process group, SIGKILL it after KILL_WAIT seconds.
+
+    Does nothing when the pid now belongs to another process."""
+    if not pid or (start is not None and proc_start(pid) != start):
         return
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.kill(pid, signal.SIGTERM)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + (KILL_WAIT if sig == signal.SIGTERM else 0)
+        while time.monotonic() < deadline:
+            if not pid_alive(pid, start):
+                return
+            time.sleep(0.05)
+        if not pid_alive(pid, start):
+            return
 
 
 def cmd_delete(args):
     with locked_board() as data:
         card = find_card(data, args.id)
-        if card.get("running") and card.get("pid"):
-            kill_group(card["pid"])
+        victim = (card.get("pid"), card.get("pid_start")) if card.get("running") else None
         data["cards"].remove(card)
+    if victim:
+        kill_group(*victim)
     for command in PHASES:
-        with contextlib.suppress(OSError):
-            os.unlink(log_path(args.id, command))
+        for path in (log_path(args.id, command), err_path(args.id, command), out_path(args.id, command)):
+            with contextlib.suppress(OSError):
+                os.unlink(path)
     return {"ok": True}
 
 
@@ -360,16 +461,21 @@ def cmd_move(args):
     return {"ok": True, "card": card}
 
 
-def start_worker(card_id, command):
+def start_worker(card_id, command, run_id):
     """Launch the detached worker; returns its Popen (not waited for)."""
     return subprocess.Popen(
-        [sys.executable, os.path.abspath(__file__), "_worker", card_id, command],
+        [sys.executable, os.path.abspath(__file__), "_worker", card_id, command, run_id],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
         close_fds=True,
     )
+
+
+def private_file(path):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.close(fd)
 
 
 def begin(args, command, allowed):
@@ -388,10 +494,14 @@ def begin(args, command, allowed):
         if not shutil.which(AGENTS[agent]["binary"]):
             raise IdeasError(f"{AGENTS[agent]['label']} is not installed")
         check_workdir(card.get("workdir"))
+        extra_args(agent)  # validate the user's extra arguments early
+        run_id = uuid.uuid4().hex
         card.update(
             agent=agent,
             running=PHASES[command],
             pid=None,
+            pid_start=None,
+            run_id=run_id,
             error="",
             started=now(),
             last_phase=command,
@@ -399,14 +509,14 @@ def begin(args, command, allowed):
         if command == "plan":
             card["feedback"] = getattr(args, "feedback", None) or ""
         card["updated"] = now()
-        # Fresh log for this run, private from the first byte.
+        # Fresh logs for this run, private from the first byte.
         ensure_dirs()
-        fd = os.open(log_path(card["id"], command), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.close(fd)
+        for path in (log_path(card["id"], command), err_path(card["id"], command), out_path(card["id"], command)):
+            private_file(path)
         try:
-            start_worker(card["id"], command)
+            start_worker(card["id"], command, run_id)
         except OSError as exc:
-            card["running"] = None
+            card.update(running=None, run_id=None)
             raise IdeasError(f"Cannot start the worker: {exc}") from exc
     return {"ok": True, "card": card}
 
@@ -424,9 +534,10 @@ def cmd_cancel(args):
         card = find_card(data, args.id)
         if not card.get("running"):
             raise IdeasError("The idea is not running")
-        if card.get("pid"):
-            kill_group(card["pid"])
-        card.update(running=None, pid=None, error="Cancelled", updated=now())
+        victim = (card.get("pid"), card.get("pid_start"))
+        # Clearing run_id first makes a late worker ignore its own result.
+        card.update(running=None, pid=None, pid_start=None, run_id=None, error="Cancelled", updated=now())
+    kill_group(*victim)
     return {"ok": True, "card": card}
 
 
@@ -445,21 +556,25 @@ def cmd_log(args):
     with locked_board() as data:
         card = find_card(data, args.id)
     command = args.phase or card.get("last_phase") or "plan"
-    return {"ok": True, "phase": command, "log": read_tail(log_path(args.id, command))}
+    return {
+        "ok": True,
+        "phase": command,
+        "log": strip_ansi(read_tail(log_path(args.id, command))),
+        "err": strip_ansi(read_tail(err_path(args.id, command))),
+    }
 
 
 # ---------------------------------------------------------------- worker
 
-def finish(card_id, command, my_pid, ok, output, error):
+def finish(card_id, command, run_id, ok, output, error):
     with locked_board() as data:
         try:
             card = find_card(data, card_id)
         except IdeasError:
             return  # deleted meanwhile
-        if card.get("running") != PHASES[command] or card.get("pid") != my_pid:
+        if card.get("running") != PHASES[command] or not run_id or card.get("run_id") != run_id:
             return  # cancelled or replaced by a newer run
-        card["running"] = None
-        card["pid"] = None
+        card.update(running=None, pid=None, pid_start=None, run_id=None)
         if ok:
             card["error"] = ""
             if command == "plan":
@@ -473,15 +588,43 @@ def finish(card_id, command, my_pid, ok, output, error):
             card["updated"] = now()
 
 
-def run_worker(card_id, command):
+def read_text(path, limit=1 << 20):
+    return read_tail(path, limit)
+
+
+def extract_output(agent, card_id, command, stdout):
+    """Final message of the agent, from stdout, its JSON envelope or a file.
+
+    Returns (text, error); error is set when the agent reported a failure."""
+    kind = AGENTS[agent].get("output", "text")
+    text = stdout
+    if kind == "claude-json":
+        try:
+            doc = json.loads(stdout)
+            if isinstance(doc, list):  # verbose output: take the result event
+                doc = next((d for d in reversed(doc) if isinstance(d, dict) and "result" in d), {})
+            result = doc.get("result") if isinstance(doc, dict) else None
+            if isinstance(result, str):
+                if doc.get("is_error"):
+                    return "", result
+                text = result
+        except ValueError:
+            pass
+    elif kind == "file":
+        text = read_text(out_path(card_id, command)).strip() or stdout
+    return strip_ansi(text).strip(), ""
+
+
+def run_worker(card_id, command, run_id):
     """Run the agent for a card and store its outcome. Returns the exit code."""
     my_pid = os.getpid()
     with locked_board() as data:
         card = find_card(data, card_id)
-        if card.get("running") != PHASES[command]:
-            return 1
+        if card.get("running") != PHASES[command] or not run_id or card.get("run_id") != run_id:
+            return 1  # superseded or cancelled before it started
         card["pid"] = my_pid
-        agent, workdir = card["agent"], card["workdir"]
+        card["pid_start"] = proc_start(my_pid)
+        agent, workdir = card["agent"], card.get("workdir", "")
         title, notes, plan = card["title"], card.get("notes", ""), card.get("plan", "")
         feedback = card.get("feedback", "")
     if command == "plan":
@@ -491,29 +634,35 @@ def run_worker(card_id, command):
             prompt = PLAN_PROMPT.format(title=title, notes=notes)
     else:
         prompt = IMPLEMENT_PROMPT.format(title=title, notes=notes, plan=plan)
-    path = log_path(card_id, command)
     try:
-        argv = build_command(agent, command, prompt)
-        with open(path, "wb") as log:
-            os.chmod(path, 0o600)
+        if not workdir:
+            workdir = scratch_dir(card_id)
+        argv = build_command(agent, command, prompt, out_path(card_id, command))
+        with open(log_path(card_id, command), "wb") as log, open(err_path(card_id, command), "wb") as err:
             proc = subprocess.run(
-                argv, cwd=workdir, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=False
+                argv, cwd=workdir, stdin=subprocess.DEVNULL, stdout=log, stderr=err, check=False
             )
-        output = read_tail(path, 1 << 20).strip()
-        if proc.returncode == 0 and output:
-            finish(card_id, command, my_pid, True, output, "")
+        stdout = read_text(log_path(card_id, command))
+        stderr = strip_ansi(read_text(err_path(card_id, command))).strip()
+        output, agent_error = extract_output(agent, card_id, command, stdout)
+        if proc.returncode == 0 and output and not agent_error:
+            finish(card_id, command, run_id, True, output, "")
             return 0
-        reason = f"The agent exited with status {proc.returncode}" if proc.returncode else "The agent produced no output"
-        tail = "\n".join(output.splitlines()[-5:])
-        finish(card_id, command, my_pid, False, "", f"{reason}\n{tail}".strip())
+        if agent_error:
+            reason = agent_error
+        elif proc.returncode:
+            reason = f"The agent exited with status {proc.returncode}"
+        else:
+            reason = "The agent produced no output"
+        tail = "\n".join((stderr or strip_ansi(stdout).strip()).splitlines()[-5:])
+        finish(card_id, command, run_id, False, "", f"{reason}\n{tail}".strip())
     except (OSError, IdeasError) as exc:
-        finish(card_id, command, my_pid, False, "", f"Cannot run the agent: {exc}")
+        finish(card_id, command, run_id, False, "", f"Cannot run the agent: {exc}")
     return 1
 
 
 def cmd_worker(args):
-    code = run_worker(args.id, args.command)
-    sys.exit(code)
+    sys.exit(run_worker(args.id, args.command, args.run_id))
 
 
 # ------------------------------------------------------------------- cli
@@ -578,6 +727,7 @@ def build_parser():
     p = sub.add_parser("_worker")
     p.add_argument("id")
     p.add_argument("command", choices=sorted(PHASES))
+    p.add_argument("run_id")
     p.set_defaults(func=cmd_worker)
     return parser
 

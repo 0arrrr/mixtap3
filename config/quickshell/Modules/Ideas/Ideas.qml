@@ -39,6 +39,9 @@ AppWindow {
     property string selectedId: ""
     property bool confirmDelete: false
     property string logText: ""
+    property string errLogText: ""
+    property string errorFrom: ""
+    property string _cardsJson: ""
     readonly property bool anyRunning: cards.some((c) => !!c.running)
     readonly property var selectedCard: {
         for (let c of cards) {
@@ -48,7 +51,20 @@ AppWindow {
         }
         return null;
     }
-    readonly property var agentLabels: agents.map((a) => a.label)
+    // Installed agents, plus the open card's agent when it is not installed,
+    // so saving never silently switches it.
+    readonly property var agentChoices: {
+        let list = agents.slice();
+        let own = selectedCard ? selectedCard.agent : "";
+        if (own && !list.some((a) => a.id === own))
+            list.push({
+            "id": own,
+            "label": own + " (not installed)"
+        });
+
+        return list;
+    }
+    readonly property var agentLabels: agentChoices.map((a) => a.label)
 
     // One backend call at a time; a poll is dropped while something runs.
     function run(args) {
@@ -75,7 +91,7 @@ AppWindow {
     }
 
     function agentLabel(id) {
-        for (let a of agents) {
+        for (let a of agentChoices) {
             if (a.id === id)
                 return a.label;
 
@@ -84,8 +100,8 @@ AppWindow {
     }
 
     function agentIndex(id) {
-        for (let i = 0; i < agents.length; i++) {
-            if (agents[i].id === id)
+        for (let i = 0; i < agentChoices.length; i++) {
+            if (agentChoices[i].id === id)
                 return i;
 
         }
@@ -96,32 +112,43 @@ AppWindow {
         return cards.filter((c) => c.status === status);
     }
 
+    // Returns false when the call failed. A background poll never clears an
+    // error raised by an action.
     function _handle(res) {
         let cmd = _lastArgs[0];
-        if (!res) {
-            errorText = "No valid answer from the Ideas helper";
-            return ;
+        let poll = cmd === "list" || cmd === "log" || cmd === "agents";
+        if (!res || res.ok === false) {
+            errorText = res ? (res.error || "Command failed") : "No valid answer from the Ideas helper";
+            errorFrom = poll ? "poll" : "action";
+            return false;
         }
-        if (res.ok === false) {
-            errorText = res.error || "Command failed";
-            return ;
+        if (!poll || errorFrom === "poll") {
+            errorText = "";
+            errorFrom = "";
         }
-        errorText = "";
         if (cmd === "list") {
-            cards = res.cards || [];
+            // Only reassign on a change: it rebuilds every card.
+            let json = JSON.stringify(res.cards || []);
+            if (json !== _cardsJson) {
+                _cardsJson = json;
+                cards = res.cards || [];
+            }
             loaded = true;
         } else if (cmd === "agents") {
             agents = res.agents || [];
         } else if (cmd === "log") {
             logText = res.log || "";
+            errLogText = res.err || "";
         } else if (cmd === "add" && res.card) {
             selectedId = "";
         }
+        return true;
     }
 
     function openCard(card) {
         confirmDelete = false;
         logText = "";
+        errLogText = "";
         selectedId = card.id;
         titleField.text = card.title || "";
         notesArea.text = card.notes || "";
@@ -143,7 +170,7 @@ AppWindow {
     }
 
     function selectedAgentId() {
-        return agents.length > 0 ? agents[Math.max(0, agentSelect.currentIndex)].id : "";
+        return agentChoices.length > 0 ? agentChoices[Math.max(0, Math.min(agentSelect.currentIndex, agentChoices.length - 1))].id : "";
     }
 
     // Edit args for the open card, to persist the fields before an action.
@@ -180,8 +207,12 @@ AppWindow {
             } catch (e) {
                 res = null;
             }
-            root._handle(res);
+            let ok = root._handle(res);
             root.busy = false;
+            // A failed save/action must not run the actions queued behind it.
+            if (!ok && root._lastArgs[0] !== "list" && root._lastArgs[0] !== "log" && root._lastArgs[0] !== "agents")
+                root._queue = [["list"]];
+
             if (root._queue.length > 0)
                 root.run(root._queue.shift());
 
@@ -199,8 +230,9 @@ AppWindow {
         running: root.isOpen && root.anyRunning
         onTriggered: {
             root.refresh();
-            if (root.selectedCard && root.selectedCard.running)
-                root.run(["log", root.selectedId]);
+            // refresh() made busy true, so queue the log fetch behind it.
+            if (root.selectedCard && root.selectedCard.running && root._queue.length === 0)
+                root._queue.push(["log", root.selectedId]);
 
         }
     }
@@ -237,15 +269,19 @@ AppWindow {
                 Layout.bottomMargin: Constants.sizeXs
             }
 
-            GhostEmptyState {
+            ThemedText {
                 visible: root.loaded && root.agents.length === 0
-                text: "No AI agent found. Enable Claude Code or OpenCode (mixtap3 components enable claude-code)"
-                Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: Constants.size2Xl
+                text: "No AI agent found: enable Claude Code or OpenCode (mixtap3 components enable claude-code). You can still view and delete ideas."
+                color: Theme.muted
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.leftMargin: Constants.sizeLg
+                Layout.rightMargin: Constants.sizeLg
+                Layout.bottomMargin: Constants.sizeXs
             }
 
             RowLayout {
-                visible: root.agents.length > 0
+                visible: root.loaded
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.leftMargin: Constants.sizeLg
@@ -316,11 +352,6 @@ AppWindow {
 
                 }
 
-            }
-
-            Item {
-                Layout.fillHeight: true
-                visible: root.agents.length === 0
             }
 
         }
@@ -436,7 +467,7 @@ AppWindow {
                             id: workdirField
 
                             label: "Project directory"
-                            placeholderText: "Empty = home directory"
+                            placeholderText: "Absolute path. Empty = a private scratch folder"
                             showSubmitHint: false
                             enabled: !panel.isRunning
                         }
@@ -530,7 +561,7 @@ AppWindow {
                         }
 
                         ColumnLayout {
-                            visible: !!panel.c && root.logText !== ""
+                            visible: !!panel.c && (root.logText !== "" || root.errLogText !== "")
                             spacing: Constants.sizeXs
                             Layout.fillWidth: true
 
@@ -553,7 +584,10 @@ AppWindow {
                                         readOnly: true
                                         selectByMouse: true
                                         wrapMode: TextEdit.Wrap
-                                        text: root.logText.length > 4000 ? root.logText.slice(-4000) : root.logText
+                                        text: {
+                                            let t = root.logText + (root.errLogText !== "" ? "\n[stderr]\n" + root.errLogText : "");
+                                            return t.length > 4000 ? t.slice(-4000) : t;
+                                        }
                                         color: Theme.muted
                                         font.family: Constants.fontFamily
                                         font.pixelSize: Math.round(Constants.sizeXs * SettingsService.fontScale) + 2

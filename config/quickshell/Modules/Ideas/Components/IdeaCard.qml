@@ -42,7 +42,7 @@ Card {
         }
 
         ThemedText {
-            text: root.idea.workdir || ""
+            text: root.idea.workdir || "(private scratch folder)"
             customSize: Constants.sizeXs + 1
             color: Theme.muted
             elide: Text.ElideLeft
