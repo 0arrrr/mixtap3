@@ -142,8 +142,8 @@ Item {
             acceptedButtons: Qt.AllButtons
             onClicked: (mouse) => {
                 const data = notifSlotHolder.notification;
-                if (mouse.button === Qt.LeftButton && notifSlotHolder.opacity > 0.001 && data && data.openAction) {
-                    data.openAction();
+                if (mouse.button === Qt.LeftButton && notifSlotHolder.opacity > 0.001 && data && data.activate) {
+                    data.activate();
                     data.popup = false;
                 }
             }

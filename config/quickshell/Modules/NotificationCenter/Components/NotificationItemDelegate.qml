@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.Core
 import qs.Core.Components
+import qs.Core.Services
 import qs.Core.Utils
 import qs.Modules.Notifications.Components
 
@@ -69,10 +70,10 @@ Rectangle {
             cursorShape: Qt.PointingHandCursor
             enabled: !delegateRoot.isDeletingAnim
             onClicked: {
-                if (delegateRoot.notifData && delegateRoot.notifData.openAction)
-                    delegateRoot.notifData.openAction();
-                else
+                if (!delegateRoot.notifData || !delegateRoot.notifData.activate || !delegateRoot.notifData.activate())
                     delegateRoot.startDeleteAnimation();
+                else
+                    AppState.closeAllWidgets();
             }
         }
 
