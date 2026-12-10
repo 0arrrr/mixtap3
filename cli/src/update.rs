@@ -12,6 +12,7 @@ use crate::ai;
 use crate::aur;
 use crate::cassette::Step;
 use crate::cli::UpdateArgs;
+use crate::elcat;
 use crate::install::{self, Ctx};
 use crate::manifest::Manifest;
 use crate::prefs;
@@ -174,6 +175,7 @@ pub fn run(root: &Path, args: UpdateArgs) -> Result<u8> {
     install::configure_ddc(&ctx, &manifest, &disabled);
     install::configure_battery(&ctx, &manifest, &disabled, args.no_packages, &helper);
     install::configure_hwcontrol(&ctx, &manifest, &disabled, args.no_packages, &helper);
+    elcat::configure(&ctx, &manifest, &disabled, args.no_packages);
     update_node(&ctx, args.no_packages);
 
     ctx.section("Theme and desktop");

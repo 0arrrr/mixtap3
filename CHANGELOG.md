@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-
+- **Elcat Studio** (opt-in, applications section): the installer builds and installs [Elcat Studio](https://github.com/oarpy/elcat-studio), an app to preview, adjust and record Elgato cameras, from its Git repository with its own PKGBUILD (`makepkg -si`), including its menu entry and udev rule. The clone lives in `~/.cache/mixtap3/elcat-studio`, and `mixtap3 update` rebuilds it only when the branch its PKGBUILD builds has new commits.
 - **Tuya devices (opt-in)**: new `tuya` component that controls Tuya wifi lights and robot vacuums locally through `python-tinytuya`, with a `mixtap3_tuya.py` helper (`status`, `light`, `vacuum`, `sync-theme`, `config`, `import`) that reads device keys from `~/.config/mixtap3/tuya.json` (mode 0600). Lights can optionally follow the wallpaper accent after every theme change (off by default, toggle in the widget). Enable it with `+tuya`; see `docs/SMART_HOME.md`.
 - **Tuya QR login**: `tuya_qr_login.py` fetches the Tuya local keys by scanning a Smart Life QR code (Tuya's official sharing SDK, no developer account) and writes a `devices.json` (0600) that `mixtap3_tuya.py import` reads; see `docs/SMART_HOME.md`.
 - **Free OpenCode models for the agent kit**: OpenCode agents now map to free OpenCode models by tier instead of Anthropic ids — Muse Ember 1.1 Free (orchestrator/architect), DeepSeek V4.1 Flash Free (coder/reviewer) and Nemotron 3.5 Lightning Free (scout/runner) — so the kit works with OpenCode without paid models.

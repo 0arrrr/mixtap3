@@ -25,7 +25,8 @@ description: The Mixtap3 installer and updater - bootstrap.sh (including the Cac
 Selection (ratatui selector, `cli/src/selector.rs`) -> sudo -> AUR helper
 question -> **logo screen starts** -> Packages -> System integration ->
 Dotfiles -> Wallpapers (+ random default wallpaper) -> Theme and desktop ->
-AI agents (`cli/src/ai.rs`) -> Services (+ enable SDDM) -> summary.
+AI agents (`cli/src/ai.rs`) -> Apps (Elcat Studio, `cli/src/elcat.rs`,
+built with the repo's PKGBUILD) -> Services (+ enable SDDM) -> summary.
 
 `update.rs` mirrors it with Backup/Dotfiles/Packages/Theme/AI/Reload.
 

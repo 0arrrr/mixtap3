@@ -119,6 +119,10 @@ on the Mixtap3 login screen. See [docs/INSTALL.md](docs/INSTALL.md#clean-install
 - Opt-in **Tuya devices** (system section): control Tuya wifi lights and robot
   vacuums from the shell, with the lights optionally following the wallpaper accent.
   See [docs/SMART_HOME.md](docs/SMART_HOME.md).
+- Opt-in **Elcat Studio** (applications section): preview, adjust and record
+  Elgato cameras. It is built from [its repository](https://github.com/oarpy/elcat-studio)
+  with its own PKGBUILD, takes a few minutes, and `mixtap3 update` rebuilds it
+  only when its branch has new commits.
 
 While it works, the installer shows the Mixtap3 logo filling up and keeps the
 command output in `~/.local/state/mixtap3/install.log` (`MIXTAP3_VERBOSE=1`

@@ -12,6 +12,7 @@ use crate::ai;
 use crate::aur;
 use crate::cassette::Step;
 use crate::cli::InstallArgs;
+use crate::elcat;
 use crate::manifest::Manifest;
 use crate::prefs;
 use crate::process;
@@ -41,7 +42,7 @@ const BATTERY_RULE_PATH: &str = "/etc/sudoers.d/quickshell-battery";
 /// Sections that complete the logo, in the order `run` prints them. The
 /// weight is the share of the logo each one fills and `tau` how slowly the
 /// colour creeps while it runs (long steps creep slowly).
-const INSTALL_STEPS: [Step; 7] = [
+const INSTALL_STEPS: [Step; 8] = [
     Step {
         title: "Packages",
         weight: 45.0,
@@ -71,6 +72,11 @@ const INSTALL_STEPS: [Step; 7] = [
         title: "AI agents",
         weight: 12.0,
         tau: 60.0,
+    },
+    Step {
+        title: "Apps",
+        weight: 8.0,
+        tau: 180.0,
     },
     Step {
         title: "Services",
@@ -195,6 +201,9 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
 
     ctx.section("AI agents");
     ai::configure(&ctx, &manifest, &disabled, &helper, args.no_packages);
+
+    ctx.section("Apps");
+    elcat::configure(&ctx, &manifest, &disabled, args.no_packages);
 
     ctx.section("Services");
     configure_services(&ctx, &manifest, &disabled);

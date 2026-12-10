@@ -19,6 +19,7 @@ sddm	SDDM login screen	desktop	0		sddm	sddm	sddm		SDDM theme and font
 cursor	Cursor theme	desktop	0		bibata-cursor-theme-bin	cursor			Cursor theme and size
 font-sync	Font synchronization	desktop	0						System-wide font propagation to supported apps
 obsidian	Obsidian	apps	0			obsidian			Obsidian color snippet
+elcat-studio	Elcat Studio	apps	opt						Preview, adjust and record Elgato cameras, built from its Git repository (opt-in)
 zen-browser	Zen Browser	browser	opt		zen-browser-bin				Privacy-focused Firefox-based web browser (opt-in)
 claude-code	Claude Code	ai	opt		claude-code				Claude Code CLI with the Mixtap3 agents, skills and Engram memory (opt-in)
 claude-desktop	Claude Desktop	ai	opt		claude-desktop				Claude desktop app with the Engram MCP server (opt-in)

@@ -4,6 +4,7 @@ mod cassette;
 mod cli;
 mod components;
 mod doctor;
+mod elcat;
 mod install;
 mod manifest;
 mod prefs;

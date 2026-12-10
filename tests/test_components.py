@@ -21,7 +21,7 @@ class ManifestTests(unittest.TestCase):
         self.manifest = components.load_manifest(MANIFEST)
 
     def test_ids_are_unique(self):
-        self.assertEqual(len(self.manifest), 26)
+        self.assertEqual(len(self.manifest), 27)
 
     def test_core_components_are_expected(self):
         core = {c.id for c in self.manifest.values() if c.core}
@@ -140,7 +140,7 @@ class PreferenceTests(unittest.TestCase):
         opt_in = {c.id for c in self.manifest.values() if c.opt_in}
         self.assertEqual(
             opt_in,
-            {"zen-browser", "claude-code", "claude-desktop", "opencode", "tuya", "hwcontrol"},
+            {"zen-browser", "claude-code", "claude-desktop", "opencode", "tuya", "hwcontrol", "elcat-studio"},
         )
         disabled = components.effective_disabled(self.manifest, self.prefs)
         self.assertEqual(disabled, opt_in)
