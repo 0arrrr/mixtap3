@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Core
 import qs.Core.Services
-import qs.Modules.Bar // For BarStyleConfig
 import qs.Modules.Bar.Components
 
 Item {
@@ -10,11 +9,9 @@ Item {
 
     property string widgetType: "none"
     property QtObject mainBar: null
-    property bool isExpanded: mainBar && mainBar.isExpanded !== undefined ? mainBar.isExpanded : false
-    property bool isCenterSlot: false
-    property bool islandOnly: false
     property bool animateTransitions: true
-    // visibleInSlot logic based on the mainBar contract.
+    // True inside the convex status capsule, which draws the background.
+    property bool inCapsule: false
     readonly property bool shouldShow: {
         if (widgetType === "none")
             return false;
@@ -30,22 +27,6 @@ Item {
                 return false;
 
         }
-        // If it's a center slot, it should show its widget unless constrained
-        if (isCenterSlot)
-            return true;
-
-        if (islandOnly) {
-            // "islandOnly" means it should only show if we are in an expandable style (Island)
-            if (mainBar && mainBar.activeBarStyle && !BarStyleConfig.isExpandable(mainBar.activeBarStyle))
-                return false;
-
-            return isExpanded;
-        }
-        // If we are in an expandable bar (Island), and not islandOnly, show when expanded
-        if (mainBar && mainBar.activeBarStyle && BarStyleConfig.isExpandable(mainBar.activeBarStyle))
-            return isExpanded;
-
-        // Standard convex bar behavior
         return true;
     }
     readonly property real targetWidth: loader.item ? (loader.item.implicitWidth > 0 ? loader.item.implicitWidth : (loader.item.Layout && loader.item.Layout.preferredWidth !== undefined ? loader.item.Layout.preferredWidth : 0)) : 0
@@ -99,6 +80,8 @@ Item {
         active: widgetType !== "none"
         sourceComponent: {
             switch (widgetType) {
+            case "logo":
+                return logoComp;
             case "workspaces":
                 return wsComp;
             case "media":
@@ -107,10 +90,15 @@ Item {
                 return clockComp;
             case "tray":
                 return trayComp;
+            case "controlCenter":
             case "control_center":
                 return ccComp;
+            case "notifications":
+                return notifComp;
             case "recording":
                 return recComp;
+            case "power":
+                return powerComp;
             default:
                 return undefined;
             }
@@ -146,7 +134,8 @@ Item {
         id: trayComp
 
         SystemTrayGroup {
-            forceHide: !root.shouldShow
+            forceHide: false
+            hasBackground: !root.inCapsule
         }
 
     }
@@ -156,6 +145,7 @@ Item {
 
         ControlCenterButton {
             notificationService: root.mainBar ? root.mainBar.notificationService : null
+            controlCenterWidget: root.mainBar ? root.mainBar.controlCenterWidget : null
         }
 
     }
@@ -164,6 +154,33 @@ Item {
         id: recComp
 
         RecordingIndicator {
+        }
+
+    }
+
+    Component {
+        id: logoComp
+
+        Mixtap3Button {
+        }
+
+    }
+
+    Component {
+        id: notifComp
+
+        NotificationsButton {
+            notificationService: root.mainBar ? root.mainBar.notificationService : null
+            notificationsCenterWidget: root.mainBar ? root.mainBar.notificationsCenterWidget : null
+        }
+
+    }
+
+    Component {
+        id: powerComp
+
+        PowerButton {
+            widgetId: "powerMenu"
         }
 
     }

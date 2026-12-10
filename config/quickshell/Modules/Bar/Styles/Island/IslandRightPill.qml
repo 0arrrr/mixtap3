@@ -16,30 +16,12 @@ IslandBackground {
     readonly property bool isTarget: islandBar.activeIslandTarget === "right" && (islandBar.isOpen || islandBar.isRemoving)
     readonly property bool isHovered: rightHover.hovered && !islandBar.isOpen && openProgress === 0
     readonly property bool isTranslated: isHovered || isTarget || openProgress > 0
-    property real trayWidth: 0
-    property bool trayAvailable: false
-    readonly property bool showTray: SettingsService.islandShowTray && trayAvailable
-    // Music module: artwork 20 + gap 8 + visualizer 14 (4 bars + 3 gaps) while playing.
-    readonly property real artSize: Constants.sizeXl
-    readonly property real artGap: Constants.sizeXs
-    readonly property real cavaWidth: Constants.sizeSm + Constants.size3Xs
-    readonly property real playingMediaW: artSize + artGap + cavaWidth
-    readonly property real pausedMediaW: artSize
-    readonly property var modules: islandBar.rightModules
-    readonly property real modulesW: {
-        let w = 0;
-        for (let i = 0; i < modules.length; i++)
-            w += moduleWidth(modules[i]);
-
-        return w + Math.max(0, modules.length - 1) * islandBar.idleSpacing;
-    }
-
-    function moduleWidth(id) {
-        return (id === "music" && MprisService.isPlaying) ? playingMediaW : artSize;
-    }
-
+    // Stable ids: the zone is only rebuilt when its widget list really changes.
+    readonly property var wanted: BarWidgetCatalog.visibleZone("island", "right")
+    property var ids: []
     readonly property real sidePadding: Constants.sizeXs
-    readonly property real targetIdleW: sidePadding * 2 + modulesW + (showTray ? (islandBar.idleSpacing + trayWidth) : 0)
+    readonly property bool hasContent: rightIdleRow.implicitWidth > 0.5
+    readonly property real targetIdleW: Math.max(islandBar.idleHeight, sidePadding * 2 + rightIdleRow.implicitWidth)
     property real smoothIdleW: targetIdleW
     readonly property real idleW: smoothIdleW
     readonly property real idleH: islandBar.idleHeight
@@ -48,6 +30,13 @@ IslandBackground {
     readonly property real panelH: isTarget ? islandComponents.getTargetHeight(islandBar.effectivePanel, rightLoader.item) : idleH
     readonly property real panelR: isTarget ? islandComponents.getTargetRadius(islandBar.effectivePanel) : idleR
     readonly property alias activeItem: rightLoader.item
+
+    onWantedChanged: {
+        if (JSON.stringify(wanted) !== JSON.stringify(ids))
+            ids = wanted;
+
+    }
+    Component.onCompleted: ids = wanted
 
     z: isTarget ? 10 : 1
     x: Math.min(islandContainer.width - width - islandBar.edgeMargin, Math.round(centerPill.x + centerPill.width + islandBar.pillGap))
@@ -82,43 +71,15 @@ IslandBackground {
             spacing: islandBar.idleSpacing
 
             Repeater {
-                model: root.modules
+                model: root.ids
 
-                IslandRightModule {
+                IslandZoneItem {
                     required property string modelData
 
-                    Layout.alignment: Qt.AlignVCenter
-                    moduleId: modelData
-                    artSize: root.artSize
-                    implicitWidth: root.moduleWidth(modelData)
-                    implicitHeight: root.idleH
-                    clickable: !islandBar.isOpen
+                    widgetId: modelData
+                    islandBar: root.islandBar
                 }
 
-            }
-
-            SystemTrayGroup {
-                id: trayGroup
-
-                Layout.alignment: Qt.AlignVCenter
-                compact: true
-                hasBackground: false
-                maxWidth: 88
-                itemSize: Constants.sizeSm
-                iconSize: Constants.sizeSm
-                hitPadding: Constants.size3Xs
-                itemSpacing: islandBar.idleSpacing
-                sideMargin: 0
-                visible: SettingsService.islandShowTray
-                onImplicitWidthChanged: {
-                    root.trayWidth = implicitWidth;
-                    root.trayAvailable = shouldShow;
-                }
-                onShouldShowChanged: root.trayAvailable = shouldShow
-                Component.onCompleted: {
-                    root.trayWidth = implicitWidth;
-                    root.trayAvailable = shouldShow;
-                }
             }
 
         }

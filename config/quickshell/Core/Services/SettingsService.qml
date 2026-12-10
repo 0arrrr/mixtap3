@@ -34,100 +34,30 @@ Item {
     property string barStyle: "convex"
     property bool barIslandMode: barStyle === "island"
     property bool barConvexMode: barStyle === "convex"
-    // Modules shown (in order) in the right circular island. Ids come from
-    // islandRightModuleCatalog; "auto" resolves to music while media plays and
-    // to the control center otherwise. Replaces the legacy islandRightMode.
-    property var islandRightModules: ["auto"]
-    readonly property var islandRightModuleCatalog: [{
-        "id": "auto",
-        "label": "Music or Control Center",
-        "description": "Album art while media plays, the control center icon otherwise",
-        "icon": "tune",
-        "widget": ""
-    }, {
-        "id": "music",
-        "label": "Music",
-        "description": "Album art and visualizer, opens the music player",
-        "icon": "music",
-        "widget": "music"
-    }, {
-        "id": "controlCenter",
-        "label": "Control Center",
-        "description": "Quick settings icon, opens the control center",
-        "icon": "tune",
-        "widget": "controlCenter"
-    }]
-    property bool islandShowWorkspaces: false
-    property bool islandShowTray: false
+    // Widgets per bar style and zone, see BarWidgetCatalog. Replaces the old
+    // islandRightModules, islandShowWorkspaces and islandShowTray settings.
+    property var barLayouts: BarWidgetCatalog.normalizeAll(null, {})
     property bool islandSinglePill: false
     readonly property int barWidgetHeight: 28
     property int numberOfWorkspaces: 10
 
-    function islandRightModuleInfo(id) {
-        for (let i = 0; i < islandRightModuleCatalog.length; i++) {
-            if (islandRightModuleCatalog[i].id === id)
-                return islandRightModuleCatalog[i];
-
-        }
-        return null;
+    function barZone(style, zone) {
+        let layout = barLayouts ? barLayouts[style] : null;
+        return layout && Array.isArray(layout[zone]) ? layout[zone] : [];
     }
 
-    // Drops unknown ids and duplicates; an empty result falls back to "auto"
-    // so the right island never renders empty.
-    function normalizeIslandRightModules(list) {
-        let out = [];
-        for (let i = 0; i < list.length; i++) {
-            let id = String(list[i]);
-            if (islandRightModuleInfo(id) !== null && out.indexOf(id) === -1)
-                out.push(id);
-
-        }
-        // "auto" is exclusive with the concrete modules; explicit ones win.
-        if (out.length > 1 && out.indexOf("auto") !== -1)
-            out = out.filter((id) => {
-            return id !== "auto";
-        });
-
-        return out.length > 0 ? out : ["auto"];
-    }
-
-    // Maps the legacy islandRightMode preference to a module list.
-    function migrateIslandRightMode(mode) {
-        if (mode === "music")
-            return ["music"];
-
-        if (mode === "control_center")
-            return ["controlCenter"];
-
-        return ["auto"];
-    }
-
-    function setIslandRightModuleEnabled(id, enabled) {
-        let list = [...islandRightModules];
-        let idx = list.indexOf(id);
-        if (enabled && idx === -1) {
-            if (id === "auto")
-                list = ["auto"];
-            else
-                list = list.filter((m) => {
-                return m !== "auto";
-            }).concat([id]);
-        } else if (!enabled && idx !== -1) {
-            list.splice(idx, 1);
-        }
-        islandRightModules = normalizeIslandRightModules(list);
-    }
-
-    function moveIslandRightModule(id, delta) {
-        let list = [...islandRightModules];
-        let idx = list.indexOf(id);
-        let target = idx + delta;
-        if (idx === -1 || target < 0 || target >= list.length)
+    // Stores a normalized copy in a new object, so bindings see the change.
+    function setBarLayout(style, layout) {
+        if (BarWidgetCatalog.styles.indexOf(style) === -1)
             return ;
 
-        list.splice(idx, 1);
-        list.splice(target, 0, id);
-        islandRightModules = list;
+        let next = Object.assign({}, barLayouts);
+        next[style] = BarWidgetCatalog.normalizeZones(style, layout);
+        barLayouts = next;
+    }
+
+    function resetBarLayout(style) {
+        setBarLayout(style, BarWidgetCatalog.defaults(style));
     }
 
     function saveSettings() {
@@ -282,17 +212,7 @@ Item {
             saveSettings();
 
     }
-    onIslandRightModulesChanged: {
-        if (settingsLoaded)
-            saveSettings();
-
-    }
-    onIslandShowWorkspacesChanged: {
-        if (settingsLoaded)
-            saveSettings();
-
-    }
-    onIslandShowTrayChanged: {
+    onBarLayoutsChanged: {
         if (settingsLoaded)
             saveSettings();
 
@@ -355,9 +275,7 @@ Item {
                 "cursorTheme": settingsService.cursorTheme,
                 "cursorSize": settingsService.cursorSize,
                 "barStyle": settingsService.barStyle,
-                "islandRightModules": settingsService.islandRightModules,
-                "islandShowWorkspaces": settingsService.islandShowWorkspaces,
-                "islandShowTray": settingsService.islandShowTray,
+                "barLayouts": settingsService.barLayouts,
                 "islandSinglePill": settingsService.islandSinglePill,
                 "numberOfWorkspaces": settingsService.numberOfWorkspaces
             };
@@ -529,16 +447,8 @@ fi"];
                             else
                                 settingsService.barStyle = "convex";
                         }
-                        if (Array.isArray(prefs.islandRightModules))
-                            settingsService.islandRightModules = settingsService.normalizeIslandRightModules(prefs.islandRightModules);
-                        else if (prefs.islandRightMode !== undefined)
-                            settingsService.islandRightModules = settingsService.migrateIslandRightMode(prefs.islandRightMode);
-
-                        if (prefs.islandShowWorkspaces !== undefined)
-                            settingsService.islandShowWorkspaces = prefs.islandShowWorkspaces;
-
-                        if (prefs.islandShowTray !== undefined)
-                            settingsService.islandShowTray = prefs.islandShowTray;
+                        // The legacy island keys are only read to migrate them.
+                        settingsService.barLayouts = BarWidgetCatalog.normalizeAll(prefs.barLayouts, prefs);
 
                         if (prefs.islandSinglePill !== undefined)
                             settingsService.islandSinglePill = prefs.islandSinglePill;

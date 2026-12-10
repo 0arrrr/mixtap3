@@ -15,11 +15,12 @@ IslandBackground {
     readonly property bool isTarget: islandBar.activeIslandTarget === "left" && (islandBar.isOpen || islandBar.isRemoving)
     readonly property bool isHovered: leftHover.hovered && !islandBar.isOpen && openProgress === 0
     readonly property bool isTranslated: isHovered || isTarget || openProgress > 0
-    readonly property bool showWorkspaces: SettingsService.islandShowWorkspaces
-    readonly property real logoGlyphW: islandBar.idleGlyph
+    // Stable ids: the zone is only rebuilt when its widget list really changes.
+    readonly property var wanted: BarWidgetCatalog.visibleZone("island", "left")
+    property var ids: []
     readonly property real sidePadding: Constants.sizeXs
-    property real workspacesWidth: 0
-    readonly property real targetIdleW: showWorkspaces ? (sidePadding * 2 + logoGlyphW + islandBar.idleSpacing + workspacesWidth) : islandBar.idleHeight
+    readonly property bool hasContent: leftIdleRow.implicitWidth > 0.5
+    readonly property real targetIdleW: Math.max(islandBar.idleHeight, sidePadding * 2 + leftIdleRow.implicitWidth)
     property real smoothIdleW: targetIdleW
     readonly property real idleW: smoothIdleW
     readonly property real idleH: islandBar.idleHeight
@@ -28,6 +29,13 @@ IslandBackground {
     readonly property real panelH: isTarget ? islandComponents.getTargetHeight("dashboard", leftLoader.item) : idleH
     readonly property real panelR: isTarget ? islandComponents.getTargetRadius("dashboard") : idleR
     readonly property alias activeItem: leftLoader.item
+
+    onWantedChanged: {
+        if (JSON.stringify(wanted) !== JSON.stringify(ids))
+            ids = wanted;
+
+    }
+    Component.onCompleted: ids = wanted
 
     z: isTarget ? 10 : 1
     x: Math.max(islandBar.edgeMargin, Math.round(centerPill.x - islandBar.pillGap - width))
@@ -61,35 +69,16 @@ IslandBackground {
             anchors.centerIn: parent
             spacing: islandBar.idleSpacing
 
-            Item {
-                Layout.preferredWidth: root.logoGlyphW
-                Layout.preferredHeight: root.logoGlyphW
+            Repeater {
+                model: root.ids
 
-                AnimatedMixtap3 {
-                    anchors.centerIn: parent
-                    iconSize: root.logoGlyphW
+                IslandZoneItem {
+                    required property string modelData
+
+                    widgetId: modelData
+                    islandBar: root.islandBar
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    enabled: !islandBar.isOpen
-                    onClicked: AppState.toggleWidget("dashboard")
-                }
-
-            }
-
-            Workspaces {
-                id: workspacesWidget
-
-                Layout.alignment: Qt.AlignVCenter
-                compact: true
-                bgColor: "transparent"
-                containerPadding: 0
-                dotSpacing: islandBar.idleSpacing
-                visible: root.showWorkspaces
-                onImplicitWidthChanged: root.workspacesWidth = implicitWidth
-                Component.onCompleted: root.workspacesWidth = implicitWidth
             }
 
         }

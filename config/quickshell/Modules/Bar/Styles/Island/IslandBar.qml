@@ -16,22 +16,7 @@ Item {
     property bool isOpen: false
     property bool isRemoving: false
     readonly property bool hasPlayingMedia: MprisService.activePlayer !== null && (((MprisService.activePlayer.trackTitle || "").trim() !== "") || ((MprisService.activePlayer.trackArtist || "").trim() !== ""))
-    // Concrete module ids shown in the right island ("auto" resolved, unknown
-    // ids dropped, duplicates removed, never empty).
-    readonly property var rightModules: {
-        let out = [];
-        let configured = SettingsService.islandRightModules;
-        for (let i = 0; i < configured.length; i++) {
-            let id = configured[i] === "auto" ? (hasPlayingMedia ? "music" : "controlCenter") : configured[i];
-            if (SettingsService.islandRightModuleInfo(id) !== null && out.indexOf(id) === -1)
-                out.push(id);
-
-        }
-        if (out.length === 0)
-            out.push("controlCenter");
-
-        return out;
-    }
+    readonly property bool hasTray: leftPill.ids.indexOf("tray") !== -1 || centerPill.ids.indexOf("tray") !== -1 || rightPill.ids.indexOf("tray") !== -1
     property string currentIslandTarget: ""
     readonly property string activeIslandTarget: (isOpen || isRemoving) && currentIslandTarget !== "" ? currentIslandTarget : getTargetPill(effectivePanel)
     readonly property bool isOverlayActive: isOpen || (leftPill.openProgress > 0.001) || (centerPill.openProgress > 0.001) || (rightPill.openProgress > 0.001) || isRemoving
@@ -52,8 +37,11 @@ Item {
     readonly property real leftWidth: 0
     readonly property real rightWidth: 0
     readonly property bool singlePill: SettingsService.islandSinglePill
-    readonly property real centerX: singlePill ? centerPill.x : (leftPill ? leftPill.x : 0)
-    readonly property real centerWidth: singlePill ? centerPill.width : ((leftPill && rightPill) ? Math.max(0, (rightPill.x + rightPill.width) - leftPill.x) : width)
+    // Span of the visible pills: from the first (left or center) to the last (right or center).
+    readonly property real spanX: singlePill ? centerPill.x : ((leftPill && leftPill.hasContent) ? leftPill.x : centerPill.x)
+    readonly property real spanEnd: singlePill ? (centerPill.x + centerPill.width) : ((rightPill && rightPill.hasContent) ? (rightPill.x + rightPill.width) : (centerPill.x + centerPill.width))
+    readonly property real centerX: spanX
+    readonly property real centerWidth: singlePill ? centerPill.width : Math.max(0, spanEnd - spanX)
     readonly property bool isExpanded: false
     readonly property string activeBarStyle: "island"
     // Geometry exposed for popupSurface mask
@@ -94,7 +82,7 @@ Item {
         return centerPill.height;
     }
     readonly property real currentHeight: Math.max(leftPill.height + (leftPill.isTranslated ? 4 : 0), Math.max(centerPill.height + (centerPill.isTranslated ? 4 : 0), rightPill.height + (rightPill.isTranslated ? 4 : 0)))
-    readonly property real totalIdleWidth: singlePill ? centerPill.width : ((leftPill && rightPill) ? Math.max(0, (rightPill.x + rightPill.width) - leftPill.x) : 260)
+    readonly property real totalIdleWidth: singlePill ? centerPill.width : Math.max(0, spanEnd - spanX)
     readonly property int idleSpacing: 5
     readonly property int pillGap: 10
     readonly property int edgeMargin: 16
@@ -111,20 +99,25 @@ Item {
         if (panel.startsWith("systemTray_"))
             return "center";
 
-        if (panel === "dashboard")
-            return "left";
+        // A panel expands from the first left/right pill whose widgets open it.
+        let zones = ["left", "right"];
+        for (let z = 0; z < zones.length; z++) {
+            let pill = zones[z] === "left" ? leftPill : rightPill;
+            if (!pill.hasContent)
+                continue;
 
-        // Panels of a module shown in the right island expand from it.
-        for (let i = 0; i < rightModules.length; i++) {
-            let info = SettingsService.islandRightModuleInfo(rightModules[i]);
-            if (info && info.widget === panel)
-                return "right";
+            let ids = pill.ids;
+            for (let i = 0; i < ids.length; i++) {
+                let info = BarWidgetCatalog.info(ids[i]);
+                if (info && info.opens && info.opens.indexOf(panel) !== -1)
+                    return zones[z];
 
+            }
         }
         if (panel === "music" || panel === "controlCenter")
             return "center";
 
-        if (panel === "calendar" || panel === "systemUsage" || panel === "launcher" || panel === "clipboard" || panel === "wallpaper" || panel === "notificationsCenter" || panel === "screenshot" || panel === "powerMenu")
+        if (panel === "dashboard" || panel === "calendar" || panel === "systemUsage" || panel === "launcher" || panel === "clipboard" || panel === "wallpaper" || panel === "notificationsCenter" || panel === "screenshot" || panel === "powerMenu")
             return "center";
 
         return "";
@@ -319,10 +312,14 @@ Item {
                 updateContent(AppState.activeWidget);
         }
 
-        function onIslandShowTrayChanged() {
-            if (!SettingsService.islandShowTray && AppState.activeWidget.startsWith("systemTray_"))
+        function onBarLayoutsChanged() {
+            if (islandBar.isOpen || islandBar.isRemoving)
+                islandBar.closeImmediately();
+
+            if (AppState.activeWidget.startsWith("systemTray_") && !islandBar.hasTray)
                 AppState.closeWidget(AppState.activeWidget);
 
+            islandBar.syncDimensions();
         }
 
         function onIslandSinglePillChanged() {
@@ -350,7 +347,7 @@ Item {
             islandBar: islandBar
             islandComponents: islandComponents
             centerPill: centerPill
-            visible: !islandBar.singlePill
+            visible: !islandBar.singlePill && leftPill.hasContent
         }
 
         IslandCenterPill {
@@ -369,7 +366,7 @@ Item {
             islandComponents: islandComponents
             islandContainer: islandContainer
             centerPill: centerPill
-            visible: !islandBar.singlePill
+            visible: !islandBar.singlePill && rightPill.hasContent
         }
 
     }

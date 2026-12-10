@@ -14,33 +14,21 @@ Rectangle {
     property QtObject mainBar: null
     property real sidePadding: Constants.size3Xl
     property real contentMargin: Constants.sizeLg
-    readonly property real targetWidth: contentRow.implicitWidth + root.sidePadding
+    readonly property real targetWidth: zoneItem.implicitWidth + root.sidePadding
 
     height: parent ? parent.height : implicitHeight
     width: targetWidth
     color: "transparent"
 
-    RowLayout {
-        id: contentRow
+    BarZone {
+        id: zoneItem
 
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: root.contentMargin
-        spacing: Constants.sizeXs
-
-        Mixtap3Button {
-            id: mixtap3Btn
-
-            Layout.alignment: Qt.AlignVCenter
-        }
-
-        Workspaces {
-            id: workspacesWidget
-
-            Layout.alignment: Qt.AlignVCenter
-            visible: true
-        }
-
+        style: "convex"
+        zone: "left"
+        mainBar: root.mainBar
     }
 
 }

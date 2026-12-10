@@ -36,7 +36,10 @@ IslandBackground {
     readonly property real notifW: notifLayer.notifW
     readonly property real notifH: notifLayer.notifH
     readonly property real notifR: Constants.sizeXl
-    readonly property real idleW: singlePill ? (idleRowWidth + Constants.sizeXl) : (clockContent.implicitWidth + Constants.sizeXl)
+    // Stable ids: the zone is only rebuilt when its widget list really changes.
+    readonly property var wanted: BarWidgetCatalog.visibleZone("island", "center")
+    property var ids: []
+    readonly property real idleW: Math.max(islandBar.idleHeight, idleRowWidth + Constants.sizeXl)
     readonly property real idleH: islandBar.idleHeight
     readonly property real idleR: islandBar.idleRadius
     property real smoothIdleW: idleW
@@ -59,6 +62,13 @@ IslandBackground {
     function restartDisplayTimer() {
         notifLayer.restartDisplayTimer();
     }
+
+    onWantedChanged: {
+        if (JSON.stringify(wanted) !== JSON.stringify(ids))
+            ids = wanted;
+
+    }
+    Component.onCompleted: ids = wanted
 
     z: isTarget ? 10 : 1
     x: Math.round((islandContainer.width - width) / 2)
@@ -98,10 +108,22 @@ IslandBackground {
         }
 
         IslandClock {
-            id: clockContent
-
             Layout.alignment: Qt.AlignVCenter
+            visible: root.singlePill
             clickable: !islandBar.isOpen && !root.hasActiveNotifications && !root.hasActiveOsd
+        }
+
+        Repeater {
+            model: root.singlePill ? [] : root.ids
+
+            IslandZoneItem {
+                required property string modelData
+
+                widgetId: modelData
+                islandBar: root.islandBar
+                interactive: !root.hasActiveNotifications && !root.hasActiveOsd
+            }
+
         }
 
         Loader {
