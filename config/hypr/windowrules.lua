@@ -47,6 +47,7 @@ hl.window_rule({ match = { title = "^Mixtap3 Settings$" }, float = true, size = 
 hl.window_rule({ match = { title = "^Mixtap3 Keybinds Cheat Sheet$" }, float = true, size = "1100 700", center = true })
 hl.window_rule({ match = { title = "^Mixtap3 Package Manager" }, float = true, size = "1300 800", center = true })
 hl.window_rule({ match = { title = "^Mixtap3 Pomodoro" }, float = true, size = "1100 700", center = true })
+hl.window_rule({ match = { title = "^Mixtap3 Ideas" }, float = true, size = "1300 800", center = true })
 
 hl.layer_rule({
 	match = { namespace = "quickshell" },

@@ -56,7 +56,7 @@ ids are ignored at runtime and reported by `validate`. Core ids are ignored.
 A component that is not listed is enabled. New components added upstream are
 therefore enabled by default and appear in the next interactive selection.
 
-Opt-in components (`opt` in the `core` column: Zen Browser, Elcat Studio, the AI agents and Tuya devices)
+Opt-in components (`opt` in the `core` column: Zen Browser, Elcat Studio, the AI agents, the Ideas board and Tuya devices)
 are the exception: they stay off until they are chosen, and the choice is
 saved as a `+id` line:
 

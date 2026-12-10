@@ -310,6 +310,7 @@ copies the updated configuration, installs new dependencies, refreshes the
 | [Components](docs/COMPONENTS.md)           | Manifest format and runtime gating                 |
 | [AI agents](docs/AI.md)                    | Claude, OpenCode, Engram memory and the agent kit  |
 | [Smart home](docs/SMART_HOME.md)           | Tuya lights and robot vacuums (opt-in)             |
+| [Ideas board](docs/IDEAS.md)               | Kanban of ideas planned by an AI agent (opt-in)    |
 | [Post-installation setup](docs/SETUP.md)   | Avatar, wallpapers, monitors, OCR and DDC/CI       |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Logs, brightness, notifications and install errors |
 

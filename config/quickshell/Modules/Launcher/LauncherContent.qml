@@ -127,6 +127,9 @@ Item {
         let list = launcherCommands.items;
         for (let i = 0; i < list.length; i++) {
             let command = list[i];
+            if (command.component && !ComponentService.isOptInEnabled(command.component))
+                continue;
+
             let matched = command.name.toLowerCase().indexOf(needle) !== -1;
             if (!matched) {
                 for (let k = 0; k < command.keywords.length; k++) {

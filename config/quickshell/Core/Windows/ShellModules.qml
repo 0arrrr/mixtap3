@@ -10,6 +10,7 @@ import qs.Modules.PackageManager.Components
 import qs.Modules.Pomodoro
 import qs.Modules.Settings
 import qs.Modules.SmartHome
+import qs.Modules.Ideas
 import qs.Modules.WallpaperSelector
 
 Item {
@@ -161,6 +162,19 @@ Item {
 
         sourceComponent: Component {
             SmartHome {
+            }
+
+        }
+
+    }
+
+    WidgetLoader {
+        widgetId: "ideas"
+        exclusive: false
+        enabled: ComponentService.isOptInEnabled("ideas")
+
+        sourceComponent: Component {
+            Ideas {
             }
 
         }

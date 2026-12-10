@@ -24,6 +24,7 @@ zen-browser	Zen Browser	browser	opt		zen-browser-bin				Privacy-focused Firefox-
 claude-code	Claude Code	ai	opt		claude-code				Claude Code CLI with the Mixtap3 agents, skills and Engram memory (opt-in)
 claude-desktop	Claude Desktop	ai	opt		claude-desktop				Claude desktop app with the Engram MCP server (opt-in)
 opencode	OpenCode	ai	opt		opencode				OpenCode agent with the Mixtap3 agents, skills and Engram memory (opt-in)
+ideas	Ideas board	ai	opt						Kanban board of ideas that an installed AI agent plans and implements (opt-in)
 dunst	Dunst notifications	system	0						Disable dunst (Quickshell handles notifications)
 battery	Battery charge limit	system	0						Laptop battery charge limit and sudoers rule
 ddc	External monitor brightness	system	0		ddcutil				DDC/CI brightness support (i2c)
