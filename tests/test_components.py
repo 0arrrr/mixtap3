@@ -21,7 +21,7 @@ class ManifestTests(unittest.TestCase):
         self.manifest = components.load_manifest(MANIFEST)
 
     def test_ids_are_unique(self):
-        self.assertEqual(len(self.manifest), 25)
+        self.assertEqual(len(self.manifest), 26)
 
     def test_core_components_are_expected(self):
         core = {c.id for c in self.manifest.values() if c.core}
