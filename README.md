@@ -124,6 +124,13 @@ on the Mixtap3 login screen. See [docs/INSTALL.md](docs/INSTALL.md#clean-install
   Elgato cameras. It is built from [its repository](https://github.com/oarpy/elcat-studio)
   with its own PKGBUILD, takes a few minutes, and `mixtap3 update` rebuilds it
   only when its branch has new commits.
+- Opt-in **Gentle Shell** (applications section): the
+  [Gentle Shell desktop](https://github.com/Gentleman-Programming/gentle-shell-gpui),
+  a native workspace for AI coding agents (x86_64 only). The installer downloads
+  the latest release into `~/.local/share/gentle-shell-gpui` (checking its
+  SHA-256), adds a menu entry, and installs the `gentle-shell` agent
+  (`gentle-pi`) with npm into `~/.local`. On first launch the app's own setup
+  finishes the Gentle Shell configuration. `mixtap3 update` refreshes it.
 
 While it works, the installer shows the Mixtap3 logo filling up and keeps the
 command output in `~/.local/state/mixtap3/install.log` (`MIXTAP3_VERBOSE=1`

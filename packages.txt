@@ -120,3 +120,12 @@ qt5-quickcontrols2
 qt5-graphicaleffects
 qt5-svg
 opencode
+webkit2gtk-4.1
+gtk3
+gst-plugins-base
+gst-plugins-good
+gst-libav
+libxkbcommon-x11
+vulkan-icd-loader
+nodejs
+npm

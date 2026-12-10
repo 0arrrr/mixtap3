@@ -13,6 +13,7 @@ use crate::aur;
 use crate::cassette::Step;
 use crate::cli::InstallArgs;
 use crate::elcat;
+use crate::gentle;
 use crate::manifest::Manifest;
 use crate::prefs;
 use crate::process;
@@ -205,6 +206,7 @@ pub fn run(root: &Path, args: InstallArgs) -> Result<u8> {
 
     ctx.section("Apps");
     elcat::configure(&ctx, &manifest, &disabled, args.no_packages);
+    gentle::configure(&ctx, &manifest, &disabled, args.no_packages, false);
 
     ctx.section("Services");
     configure_services(&ctx, &manifest, &disabled);

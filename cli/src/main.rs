@@ -5,6 +5,8 @@ mod cli;
 mod components;
 mod doctor;
 mod elcat;
+mod gentle;
+mod github;
 mod install;
 mod manifest;
 mod prefs;

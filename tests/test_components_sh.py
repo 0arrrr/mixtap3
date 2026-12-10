@@ -172,8 +172,8 @@ class BashComponentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Enabled (18):", result.stdout)
         self.assertIn("Quickshell shell", result.stdout)
-        # The six opt-in components are skipped until they are turned on.
-        self.assertIn("Skipped (10):", result.stdout)
+        # The seven opt-in components are skipped until they are turned on.
+        self.assertIn("Skipped (11):", result.stdout)
         self.assertIn("Kitty terminal", result.stdout)
         self.assertIn("Claude Code", result.stdout)
         self.assertIn("Skipped components keep their existing files.", result.stdout)
