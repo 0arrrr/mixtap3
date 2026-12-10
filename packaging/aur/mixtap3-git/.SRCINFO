@@ -1,0 +1,22 @@
+pkgbase = mixtap3-git
+	pkgdesc = Modular Hyprland desktop environment powered by Quickshell (git)
+	pkgver = 2.3.0.r0.g63eabc8
+	pkgrel = 1
+	url = https://github.com/oarpy/mixtap3
+	install = mixtap3-git.install
+	arch = x86_64
+	arch = aarch64
+	license = GPL-3.0-only
+	makedepends = rust
+	depends = git
+	depends = sudo
+	optdepends = quickshell: shell runtime
+	optdepends = hyprland: Wayland compositor
+	provides = mixtap3
+	conflicts = mixtap3
+	conflicts = mixtap3-bin
+	options = !debug
+	source = mixtap3-git::git+https://github.com/oarpy/mixtap3.git#branch=trunk
+	sha256sums = SKIP
+
+pkgname = mixtap3-git
