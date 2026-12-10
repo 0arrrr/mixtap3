@@ -30,6 +30,16 @@ AppWindow {
     }]
     property var cards: []
     property var agents: []
+    readonly property var languages: [{
+        "id": "es",
+        "label": "Español"
+    }, {
+        "id": "en",
+        "label": "English"
+    }]
+    readonly property var languageLabels: languages.map((l) => l.label)
+    // true = render plan/result as Markdown, false = raw text.
+    property bool markdownView: true
     property bool loaded: false
     property string errorText: ""
     property bool busy: false
@@ -41,6 +51,11 @@ AppWindow {
     property string logText: ""
     property string errLogText: ""
     property string errorFrom: ""
+    // Drag state: the card being dragged, where it came from, and the column
+    // currently under the pointer.
+    property string dragCardId: ""
+    property string dragFromStatus: ""
+    property string dropStatus: ""
     property string _cardsJson: ""
     readonly property bool anyRunning: cards.some((c) => !!c.running)
     readonly property var selectedCard: {
@@ -112,6 +127,98 @@ AppWindow {
         return cards.filter((c) => c.status === status);
     }
 
+    function cardById(id) {
+        for (let c of cards) {
+            if (c.id === id)
+                return c;
+
+        }
+        return null;
+    }
+
+    // A hue per column: Ideas keeps the theme accent, later columns rotate away
+    // from it. Rejected is the complementary colour so it reads as a warning.
+    function statusHueOffset(status) {
+        if (status === "plan")
+            return 0.33;
+
+        if (status === "accepted")
+            return 0.66;
+
+        if (status === "done")
+            return 0.85;
+
+        return 0;
+    }
+
+    function statusStrongColor(status) {
+        if (status === "rejected")
+            return Theme.accentComplementary;
+
+        return Qt.hsla((Theme.accent.hslHue + statusHueOffset(status)) % 1, Math.max(0.45, Math.min(0.85, Theme.accent.hslSaturation)), Theme.isDark ? 0.62 : 0.45, 1);
+    }
+
+    // What the result pill should say for a card: "" (nothing), "ok" or "error".
+    function pillOutcome(card) {
+        if (!card)
+            return "";
+
+        // A present outcome (even "") wins; only legacy cards without the
+        // field derive it from the stored error/result, so a failed plan
+        // run does not show the implementation pill.
+        if (card.outcome !== undefined && card.outcome !== null)
+            return card.outcome;
+
+        return card.error ? "error" : (card.result ? "ok" : "");
+    }
+
+    function pillAccentColor(ok) {
+        if (!ok)
+            return Theme.accentComplementary;
+
+        return Qt.hsla((Theme.accent.hslHue + 0.66) % 1, Math.max(0.45, Math.min(0.85, Theme.accent.hslSaturation)), Theme.isDark ? 0.62 : 0.45, 1);
+    }
+
+    function isValidDrop(card, target) {
+        if (!card || card.running || target === "" || target === card.status)
+            return false;
+
+        if (target === "done")
+            return card.status === "accepted";
+
+        if (target === "accepted")
+            return !!card.plan;
+
+        // todo, plan and rejected accept any card that is not already there.
+        return target === "todo" || target === "plan" || target === "rejected";
+    }
+
+    // Run the step the user dropped a card on, or put it where they dropped it.
+    function dropCard(card, target) {
+        if (card && isValidDrop(card, target)) {
+            if (target === "todo") {
+                act(["move", card.id, "todo"]);
+            } else if (target === "plan") {
+                if (!card.plan)
+                    act(["plan", card.id, "--agent", card.agent || "", "--language", card.language || "es"]);
+                else
+                    act(["move", card.id, "plan"]);
+            } else if (target === "accepted") {
+                act(["move", card.id, "accepted"]);
+            } else if (target === "rejected") {
+                act(["move", card.id, "rejected"]);
+            } else if (target === "done") {
+                // isValidDrop only lets an Accepted card reach Done.
+                act(["implement", card.id, "--agent", card.agent || "", "--language", card.language || "es"]);
+            }
+        } else if (card && target === "done" && target !== card.status && !card.running) {
+            errorText = "Only an Accepted idea can be dropped into Done — that starts implementation.";
+            errorFrom = "action";
+        }
+        dragCardId = "";
+        dropStatus = "";
+    }
+
     // Returns false when the call failed. A background poll never clears an
     // error raised by an action.
     function _handle(res) {
@@ -155,6 +262,7 @@ AppWindow {
         workdirField.text = card.workdir || "";
         feedbackField.text = "";
         agentSelect.currentIndex = agentIndex(card.agent);
+        languageSelect.currentIndex = languageIndex(card.language);
         run(["log", card.id]);
     }
 
@@ -167,6 +275,20 @@ AppWindow {
         workdirField.text = "";
         feedbackField.text = "";
         agentSelect.currentIndex = 0;
+        languageSelect.currentIndex = 0;
+    }
+
+    function languageIndex(id) {
+        for (let i = 0; i < languages.length; i++) {
+            if (languages[i].id === (id || "es"))
+                return i;
+
+        }
+        return 0;
+    }
+
+    function selectedLanguageId() {
+        return languages[Math.max(0, Math.min(languageSelect.currentIndex, languages.length - 1))].id;
     }
 
     function selectedAgentId() {
@@ -175,7 +297,7 @@ AppWindow {
 
     // Edit args for the open card, to persist the fields before an action.
     function saveArgs() {
-        return ["edit", selectedId, "--title", titleField.text, "--notes", notesArea.text, "--workdir", workdirField.text, "--agent", selectedAgentId()];
+        return ["edit", selectedId, "--title", titleField.text, "--notes", notesArea.text, "--workdir", workdirField.text, "--agent", selectedAgentId(), "--language", selectedLanguageId()];
     }
 
     function actionOnSelected(args) {
@@ -280,6 +402,18 @@ AppWindow {
                 Layout.bottomMargin: Constants.sizeXs
             }
 
+            ThemedText {
+                visible: root.loaded
+                text: "Drag a card to the next column to run that step — or click it for details."
+                color: Theme.muted
+                customSize: Constants.sizeXs + 1
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.leftMargin: Constants.sizeLg
+                Layout.rightMargin: Constants.sizeLg
+                Layout.bottomMargin: Constants.sizeXs
+            }
+
             RowLayout {
                 visible: root.loaded
                 Layout.fillWidth: true
@@ -292,54 +426,92 @@ AppWindow {
                 Repeater {
                     model: root.columns
 
-                    ColumnLayout {
-                        id: column
+                    Rectangle {
+                        id: columnBox
 
                         required property var modelData
+                        readonly property string columnStatus: modelData.status
                         readonly property var items: root.cardsFor(modelData.status)
+                        readonly property var draggedCard: root.cardById(root.dragCardId)
+                        readonly property bool dropHover: root.dropStatus === columnStatus && root.dragCardId !== ""
+                        readonly property bool dropValid: root.isValidDrop(draggedCard, columnStatus)
+                        readonly property color statusColor: root.statusStrongColor(columnStatus)
 
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredWidth: 1
-                        spacing: Constants.sizeSm
+                        radius: Constants.sizeSm
+                        color: dropHover ? (dropValid ? Qt.rgba(statusColor.r, statusColor.g, statusColor.b, 0.12) : Qt.rgba(Theme.accentComplementary.r, Theme.accentComplementary.g, Theme.accentComplementary.b, 0.10)) : "transparent"
+                        border.width: dropHover ? 2 : 1
+                        border.color: dropHover ? (dropValid ? statusColor : Theme.accentComplementary) : Theme.border
 
-                        RowLayout {
-                            spacing: Constants.sizeXs
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: Constants.sizeSm
+                            spacing: Constants.sizeSm
 
-                            ThemedText {
-                                text: column.modelData.label
-                                font.weight: Font.Bold
-                                color: Theme.fg
+                            RowLayout {
+                                spacing: Constants.sizeXs
+
+                                Rectangle {
+                                    implicitWidth: Constants.sizeSm + 2
+                                    implicitHeight: implicitWidth
+                                    radius: implicitWidth / 2
+                                    color: columnBox.statusColor
+                                }
+
+                                ThemedText {
+                                    text: columnBox.modelData.label
+                                    font.weight: Font.Bold
+                                    color: Theme.fg
+                                }
+
+                                ThemedText {
+                                    text: columnBox.items.length
+                                    color: Theme.muted
+                                }
+
                             }
 
-                            ThemedText {
-                                text: column.items.length
-                                color: Theme.muted
-                            }
+                            ScrollView {
+                                id: colScroll
 
-                        }
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                contentWidth: availableWidth
+                                clip: true
 
-                        ScrollView {
-                            id: colScroll
+                                ColumnLayout {
+                                    width: colScroll.availableWidth
+                                    spacing: Constants.sizeSm
 
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            contentWidth: availableWidth
-                            clip: true
+                                    Repeater {
+                                        model: columnBox.items
 
-                            ColumnLayout {
-                                width: colScroll.availableWidth
-                                spacing: Constants.sizeSm
+                                        IdeaCard {
+                                            required property var modelData
 
-                                Repeater {
-                                    model: column.items
+                                            idea: modelData
+                                            baseColor: columnBox.statusColor
+                                            dragLayer: boardDragLayer
+                                            agentLabel: root.agentLabel(modelData.agent)
+                                            onOpened: {
+                                                root.dragCardId = "";
+                                                root.dropStatus = "";
+                                                root.openCard(modelData);
+                                            }
+                                            onDragBegan: {
+                                                root.dragCardId = modelData.id;
+                                                root.dragFromStatus = columnBox.columnStatus;
+                                                root.dropStatus = "";
+                                            }
+                                            onDragReleased: root.dropCard(root.cardById(root.dragCardId), root.dropStatus)
+                                            onDragCanceled: {
+                                                root.dragCardId = "";
+                                                root.dropStatus = "";
+                                            }
+                                        }
 
-                                    IdeaCard {
-                                        required property var modelData
-
-                                        idea: modelData
-                                        agentLabel: root.agentLabel(modelData.agent)
-                                        onOpened: root.openCard(modelData)
                                     }
 
                                 }
@@ -348,12 +520,48 @@ AppWindow {
 
                         }
 
+                        // Declared after the content so it sits on top. It only
+                        // reacts to the idea-card drag; clicks and scrolling pass
+                        // through, as in the bar layout editor.
+                        DropArea {
+                            anchors.fill: parent
+                            keys: ["mixtap3-idea-card"]
+                            onEntered: root.dropStatus = columnBox.columnStatus
+                            onPositionChanged: root.dropStatus = columnBox.columnStatus
+                            onExited: {
+                                if (root.dropStatus === columnBox.columnStatus)
+                                    root.dropStatus = "";
+                            }
+                        }
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: Constants.animFast
+                            }
+                        }
+
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: Constants.animFast
+                            }
+                        }
+
                     }
 
                 }
 
             }
 
+        }
+
+        // Cards lifted for drag & drop live here, above the columns. The id
+        // must not be "dragLayer": inside a delegate, `dragLayer: dragLayer`
+        // would resolve to IdeaCard's own property instead of this item.
+        Item {
+            id: boardDragLayer
+
+            anchors.fill: parent
+            z: 50
         }
 
         // Detail panel
@@ -373,6 +581,11 @@ AppWindow {
                 readonly property var c: root.selectedCard
                 readonly property string st: c ? c.status : "new"
                 readonly property bool isRunning: c ? !!c.running : false
+                readonly property string outcome: root.pillOutcome(c)
+                readonly property bool pillOk: outcome === "ok" || (st === "done" && !!c && !c.error)
+                readonly property bool showPill: (st === "done" && outcome !== "") || outcome === "error"
+                readonly property color pillAccent: root.pillAccentColor(pillOk)
+                readonly property color installOkAccent: root.pillAccentColor(true)
 
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Constants.sizeXl * 2, 760)
@@ -403,6 +616,41 @@ AppWindow {
                                 customSize: Constants.sizeLg
                                 font.weight: Font.Bold
                                 Layout.fillWidth: true
+                            }
+
+                            Rectangle {
+                                id: panelPill
+
+                                visible: panel.showPill
+                                implicitWidth: panelPillRow.implicitWidth + Constants.sizeSm * 2
+                                implicitHeight: panelPillRow.implicitHeight + Constants.size2Xs
+                                radius: height / 2
+                                color: panel.pillOk ? Qt.rgba(panel.pillAccent.r, panel.pillAccent.g, panel.pillAccent.b, 0.25) : Qt.rgba(Theme.accentComplementary.r, Theme.accentComplementary.g, Theme.accentComplementary.b, 0.18)
+                                border.width: 1
+                                border.color: panel.pillAccent
+
+                                RowLayout {
+                                    id: panelPillRow
+
+                                    anchors.centerIn: parent
+                                    spacing: Constants.sizeXs
+
+                                    SvgIcon {
+                                        icon: panel.pillOk ? "check" : "warning"
+                                        flat: true
+                                        iconSize: Constants.sizeSm
+                                        iconColor: panel.pillAccent
+                                    }
+
+                                    ThemedText {
+                                        text: panel.pillOk ? "Implemented" : "Failed"
+                                        customSize: Constants.sizeXs + 1
+                                        font.weight: Font.Bold
+                                        color: panel.pillAccent
+                                    }
+
+                                }
+
                             }
 
                             SvgIconButton {
@@ -481,19 +729,40 @@ AppWindow {
                             enabled: !panel.isRunning
                         }
 
+                        ThemedSelect {
+                            id: languageSelect
+
+                            label: "Idioma / Language"
+                            model: root.languageLabels
+                            comboWidth: 220
+                            enabled: !panel.isRunning
+                        }
+
                         ColumnLayout {
                             visible: !!panel.c && (panel.c.plan || "") !== ""
                             spacing: Constants.sizeXs
                             Layout.fillWidth: true
 
-                            ThemedText {
-                                text: "Plan"
-                                font.bold: true
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Constants.sizeSm
+
+                                ThemedText {
+                                    text: "Plan"
+                                    font.bold: true
+                                    Layout.fillWidth: true
+                                }
+
+                                ThemedButton {
+                                    text: root.markdownView ? "Vista previa / Texto" : "Texto / Vista previa"
+                                    onClicked: root.markdownView = !root.markdownView
+                                }
+
                             }
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 200
+                                Layout.preferredHeight: 320
                                 color: Theme.bgSecondary
                                 radius: Constants.sizeXs
 
@@ -506,7 +775,12 @@ AppWindow {
                                         selectByMouse: true
                                         wrapMode: TextEdit.Wrap
                                         text: panel.c ? panel.c.plan : ""
+                                        textFormat: root.markdownView ? TextEdit.MarkdownText : TextEdit.PlainText
+                                        onLinkActivated: (url) => Qt.openUrlExternally(url)
                                         color: Theme.fg
+                                        palette.link: Theme.accent
+                                        palette.text: Theme.fg
+                                        palette.base: Theme.bgSecondary
                                         font.family: Constants.fontFamily
                                         font.pixelSize: Math.round(Constants.sizeSm * SettingsService.fontScale)
                                         background: null
@@ -514,6 +788,66 @@ AppWindow {
 
                                 }
 
+                            }
+
+                        }
+
+                        ColumnLayout {
+                            readonly property string installStatus: panel.c ? (panel.c.install_status || "") : ""
+                            readonly property string installEval: panel.c ? (panel.c.install_eval || "") : ""
+                            readonly property bool hasInstall: !!panel.c && (installEval !== "" || installStatus === "saved" || installStatus === "error" || installStatus === "pending")
+                            visible: hasInstall
+                            spacing: Constants.sizeXs
+                            Layout.fillWidth: true
+
+                            ThemedText {
+                                text: "Instalación desde cero"
+                                font.bold: true
+                            }
+
+                            ThemedText {
+                                visible: !!panel.c && (panel.c.install_reason || "") !== ""
+                                text: panel.c ? (panel.c.install_reason || "") : ""
+                                color: Theme.muted
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+
+                            Repeater {
+                                model: panel.c ? (panel.c.install_files || []) : []
+
+                                ThemedText {
+                                    required property var modelData
+
+                                    text: modelData
+                                    customSize: Constants.sizeXs + 1
+                                    color: Theme.muted
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+
+                            }
+
+                            ThemedText {
+                                visible: !!panel.c && panel.c.install_status === "saved"
+                                text: "Guardado ✓ commit " + (panel.c ? (panel.c.install_commit || "") : "")
+                                color: panel.installOkAccent
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+
+                            ThemedText {
+                                visible: !!panel.c && panel.c.install_status === "error"
+                                text: panel.c ? (panel.c.install_error || "") : ""
+                                color: Theme.accentComplementary
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+
+                            ThemedButton {
+                                visible: !panel.isRunning && panel.st !== "done" && !!panel.c && (panel.c.install_eval || "") === "installable"
+                                text: panel.c && panel.c.save_for_install ? "No guardar en instalación" : "Guardar en instalación"
+                                onClicked: root.act(["save-install", panel.c.id, (panel.c && panel.c.save_for_install) ? "off" : "on"])
                             }
 
                         }
@@ -533,7 +867,12 @@ AppWindow {
                                 selectByMouse: true
                                 wrapMode: TextEdit.Wrap
                                 text: panel.c ? panel.c.result : ""
+                                textFormat: root.markdownView ? TextEdit.MarkdownText : TextEdit.PlainText
+                                onLinkActivated: (url) => Qt.openUrlExternally(url)
                                 color: Theme.fg
+                                palette.link: Theme.accent
+                                palette.text: Theme.fg
+                                palette.base: Theme.bgSecondary
                                 font.family: Constants.fontFamily
                                 font.pixelSize: Math.round(Constants.sizeSm * SettingsService.fontScale)
                                 background: null
@@ -608,7 +947,7 @@ AppWindow {
                                 visible: !panel.c
                                 text: "Create"
                                 disabled: titleField.text.trim() === ""
-                                onClicked: root.act(["add", titleField.text, "--notes", notesArea.text, "--workdir", workdirField.text, "--agent", root.selectedAgentId()])
+                                onClicked: root.act(["add", titleField.text, "--notes", notesArea.text, "--workdir", workdirField.text, "--agent", root.selectedAgentId(), "--language", root.selectedLanguageId()])
                             }
 
                             ThemedButton {
@@ -622,7 +961,7 @@ AppWindow {
                                 visible: panel.st === "todo" && !panel.isRunning
                                 text: "Generate plan"
                                 disabled: titleField.text.trim() === ""
-                                onClicked: root.actionOnSelected(["plan", root.selectedId, "--agent", root.selectedAgentId()])
+                                onClicked: root.actionOnSelected(["plan", root.selectedId, "--agent", root.selectedAgentId(), "--language", root.selectedLanguageId()])
                             }
 
                             ThemedButton {
@@ -641,19 +980,19 @@ AppWindow {
                             ThemedButton {
                                 visible: (panel.st === "plan" || panel.st === "accepted") && !panel.isRunning
                                 text: "Re-plan"
-                                onClicked: root.actionOnSelected(["plan", root.selectedId, "--agent", root.selectedAgentId(), "--feedback", feedbackField.text])
+                                onClicked: root.actionOnSelected(["plan", root.selectedId, "--agent", root.selectedAgentId(), "--language", root.selectedLanguageId(), "--feedback", feedbackField.text])
                             }
 
                             ThemedButton {
                                 visible: panel.st === "accepted" && !panel.isRunning
                                 text: "Implement"
-                                onClicked: root.actionOnSelected(["implement", root.selectedId, "--agent", root.selectedAgentId()])
+                                onClicked: root.actionOnSelected(["implement", root.selectedId, "--agent", root.selectedAgentId(), "--language", root.selectedLanguageId()])
                             }
 
                             ThemedButton {
                                 visible: panel.st === "rejected" && !panel.isRunning
                                 text: "Re-plan with feedback"
-                                onClicked: root.actionOnSelected(["plan", root.selectedId, "--agent", root.selectedAgentId(), "--feedback", feedbackField.text])
+                                onClicked: root.actionOnSelected(["plan", root.selectedId, "--agent", root.selectedAgentId(), "--language", root.selectedLanguageId(), "--feedback", feedbackField.text])
                             }
 
                             ThemedButton {

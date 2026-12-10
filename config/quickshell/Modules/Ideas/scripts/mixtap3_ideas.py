@@ -23,6 +23,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,30 @@ LOG_TAIL_BYTES = 20000
 KILL_WAIT = 3.0  # seconds between SIGTERM and SIGKILL
 ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 
-PLAN_TAIL = "Write the complete plan as your final message. Do not call ExitPlanMode."
+LANGUAGES = {"es": "Spanish", "en": "English"}
+DEFAULT_LANGUAGE = "es"
+LANGUAGE_TAIL = (
+    "Write your entire answer in {language}. "
+    "Format it as GitHub-flavored Markdown (headings, lists, fenced code blocks, tables)."
+)
+
+PLAN_TAIL = (
+    "Write the complete plan as your final message. Do not call ExitPlanMode.\n\n"
+    "At the very end of your answer, with no prose after it, add exactly these three lines, "
+    "in this order, not inside a code fence:\n"
+    "INSTALL_EVALUATION: installable (or not-installable)\n"
+    "INSTALL_REASON: <one short line>\n"
+    "INSTALL_FILES: <comma-separated paths>\n"
+    "Paths are relative to the Mixtap3 repository root (not to the working directory), "
+    "using `/`, no `./` prefix. List INSTALL_FILES only when the evaluation is installable, "
+    "and only files that a fresh Mixtap3 installation actually consumes: config/…, home/…, "
+    "lib/…, cli/…, packages.txt, packages-aur.txt, bootstrap.sh, install.sh, update.sh, "
+    "Cargo.toml, Cargo.lock, etc/sddm.conf, ai/instructions.md, .claude/agents/mixtap3-*.md, "
+    ".claude/skills/mixtap3-*/…, os/cachyos-install.sh. A new config/<dir>/… or home/<file> "
+    "only counts if the plan also updates config/quickshell/components.tsv to map it. "
+    "If the change cannot fully become part of a fresh install, use not-installable and "
+    "leave INSTALL_FILES: empty."
+)
 PLAN_PROMPT = (
     "Idea: {title}\n\n{notes}\n\n"
     "Produce a concise, step-by-step implementation plan. "
@@ -187,6 +211,131 @@ def strip_ansi(text):
     return ANSI_RE.sub("", text)
 
 
+# ------------------------------------------------------ install evaluation
+
+# Files a fresh Mixtap3 installation consumes verbatim. Anything else must
+# live under one of the install directories below (or the agent kit paths).
+INSTALL_EXACT_PATHS = {
+    "packages.txt",
+    "packages-aur.txt",
+    "bootstrap.sh",
+    "install.sh",
+    "update.sh",
+    "Cargo.toml",
+    "Cargo.lock",
+    "etc/sddm.conf",
+    "ai/instructions.md",
+    "os/cachyos-install.sh",
+}
+INSTALL_DIRS = ("config", "home", "lib", "cli")
+INSTALL_DEFAULTS = {
+    "install_eval": "",
+    "install_reason": "",
+    "install_files": [],
+    "save_for_install": False,
+    "install_status": "",
+    "install_commit": "",
+    "install_error": "",
+    "install_token": None,
+}
+
+
+def install_path_allowed(rel):
+    """True when `rel` is a repository path a fresh install would consume."""
+    if not isinstance(rel, str) or not rel:
+        return False
+    if rel.startswith("/") or "\\" in rel or "~" in rel or rel.endswith("/"):
+        return False
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return False
+    if rel in INSTALL_EXACT_PATHS:
+        return True
+    if parts[0] in INSTALL_DIRS:
+        return True
+    if parts[0] == ".claude" and len(parts) >= 3 and parts[1] == "agents":
+        return len(parts) == 3 and parts[2].startswith("mixtap3-") and parts[2].endswith(".md")
+    if parts[0] == ".claude" and len(parts) >= 4 and parts[1] == "skills":
+        return parts[2].startswith("mixtap3-")
+    return False
+
+
+def parse_install_trailer(output):
+    """Split the optional install trailer off the agent's final message.
+
+    Returns (clean_output, evaluation, reason, files). A malformed trailer
+    never blocks the plan: it degrades to not-installable with an empty file
+    list and the plan text without those three lines."""
+    text = output if isinstance(output, str) else ""
+    lines = text.rstrip().splitlines()
+    if len(lines) < 3:
+        return text, "", "", []
+    tail = lines[-3:]
+    if not (
+        tail[0].startswith("INSTALL_EVALUATION:")
+        and tail[1].startswith("INSTALL_REASON:")
+        and tail[2].startswith("INSTALL_FILES:")
+    ):
+        return text, "", "", []
+    clean = "\n".join(lines[:-3]).rstrip()
+    evaluation = tail[0].split(":", 1)[1].strip().lower()
+    reason = tail[1].split(":", 1)[1].strip()[:200]
+    raw_files = tail[2].split(":", 1)[1].strip()
+    files = []
+    for part in raw_files.split(","):
+        part = part.strip()
+        if part and part not in files:
+            files.append(part)
+    detail = ""
+    if evaluation == "not-installable":
+        return clean, "not-installable", reason, []
+    if evaluation != "installable":
+        detail = "unknown evaluation"
+    elif not files:
+        detail = "no files listed"
+    elif len(files) > 50:
+        detail = "too many files"
+    elif any(len(path) > 300 for path in files):
+        detail = "file path too long"
+    elif not all(install_path_allowed(path) for path in files):
+        bad = next(path for path in files if not install_path_allowed(path))
+        detail = f"invalid path: {bad}"
+    else:
+        return clean, "installable", reason, files
+    if reason and detail:
+        reason = f"{reason} [{detail}]"[:200]
+    else:
+        reason = (reason or detail)[:200]
+    return clean, "not-installable", reason, []
+
+
+def install_plan_valid(card):
+    """Re-check a card's stored evaluation before promoting it."""
+    files = card.get("install_files") or []
+    return (
+        card.get("install_eval") == "installable"
+        and isinstance(files, list)
+        and bool(files)
+        and len(files) <= 50
+        and all(
+            isinstance(path, str) and len(path) <= 300 and install_path_allowed(path)
+            for path in files
+        )
+    )
+
+
+def clear_install_fields(card):
+    for key, value in INSTALL_DEFAULTS.items():
+        card[key] = list(value) if isinstance(value, list) else value
+
+
+def clear_install_results(card):
+    card["install_status"] = ""
+    card["install_commit"] = ""
+    card["install_error"] = ""
+    card["install_token"] = None
+
+
 # ----------------------------------------------------------------- board
 
 def empty_board():
@@ -311,6 +460,8 @@ def clear_stale(data):
         else:
             stale = now() - card.get("started", card.get("updated", 0)) > STARTING_GRACE
         if stale:
+            if card.get("last_phase") == "implement":
+                card["outcome"] = "error"
             card["running"] = None
             card["pid"] = None
             card["pid_start"] = None
@@ -373,16 +524,19 @@ def cmd_add(args):
         "notes": args.notes or "",
         "workdir": check_workdir(args.workdir),
         "agent": check_agent(args.agent) or default_agent(),
+        "language": args.language or DEFAULT_LANGUAGE,
         "status": "todo",
         "plan": "",
         "result": "",
         "error": "",
+        "outcome": "",
         "running": None,
         "pid": None,
         "created": now(),
         "updated": now(),
         "history": [],
     }
+    card.update({key: list(value) if isinstance(value, list) else value for key, value in INSTALL_DEFAULTS.items()})
     card["history"].append({"at": card["created"], "from": None, "to": "todo", "note": "created"})
     with locked_board() as data:
         data["cards"].append(card)
@@ -401,9 +555,14 @@ def cmd_edit(args):
         if args.notes is not None:
             card["notes"] = args.notes
         if args.workdir is not None:
-            card["workdir"] = check_workdir(args.workdir)
+            new_workdir = check_workdir(args.workdir)
+            if new_workdir != card.get("workdir", ""):
+                clear_install_fields(card)
+            card["workdir"] = new_workdir
         if args.agent is not None:
             card["agent"] = check_agent(args.agent)
+        if args.language is not None:
+            card["language"] = args.language
         card["updated"] = now()
     return {"ok": True, "card": card}
 
@@ -458,6 +617,24 @@ def cmd_move(args):
         record(card, target, "moved")
         if target == "todo":
             card["error"] = ""
+            clear_install_fields(card)
+    return {"ok": True, "card": card}
+
+
+def cmd_save_install(args):
+    with locked_board() as data:
+        card = find_card(data, args.id)
+        if card.get("running"):
+            raise IdeasError("The idea is running; cancel it first")
+        if args.state == "on":
+            if card.get("install_eval") != "installable":
+                raise IdeasError("The plan is not installable")
+            if card.get("status") == "done":
+                raise IdeasError("The idea is already done")
+            card["save_for_install"] = True
+        else:
+            card["save_for_install"] = False
+        card["updated"] = now()
     return {"ok": True, "card": card}
 
 
@@ -494,6 +671,8 @@ def begin(args, command, allowed):
         if not shutil.which(AGENTS[agent]["binary"]):
             raise IdeasError(f"{AGENTS[agent]['label']} is not installed")
         check_workdir(card.get("workdir"))
+        if args.language:
+            card["language"] = args.language
         extra_args(agent)  # validate the user's extra arguments early
         run_id = uuid.uuid4().hex
         card.update(
@@ -503,9 +682,18 @@ def begin(args, command, allowed):
             pid_start=None,
             run_id=run_id,
             error="",
+            outcome="",
             started=now(),
             last_phase=command,
         )
+        if command == "plan":
+            # A new plan invalidates the previous install evaluation, whatever
+            # its outcome; this also resets the opt-in.
+            clear_install_fields(card)
+        else:
+            # Implementation keeps the accepted evaluation and the opt-in, but
+            # discards the result of any previous promotion.
+            clear_install_results(card)
         if command == "plan":
             card["feedback"] = getattr(args, "feedback", None) or ""
         card["updated"] = now()
@@ -535,6 +723,8 @@ def cmd_cancel(args):
         if not card.get("running"):
             raise IdeasError("The idea is not running")
         victim = (card.get("pid"), card.get("pid_start"))
+        if card.get("running") == PHASES["implement"]:
+            card["outcome"] = "error"
         # Clearing run_id first makes a late worker ignore its own result.
         card.update(running=None, pid=None, pid_start=None, run_id=None, error="Cancelled", updated=now())
     kill_group(*victim)
@@ -566,26 +756,55 @@ def cmd_log(args):
 
 # ---------------------------------------------------------------- worker
 
-def finish(card_id, command, run_id, ok, output, error):
+def finish(card_id, command, run_id, ok, output, error, source_root=""):
+    """Store a worker's result. Returns a promotion snapshot (never copies)."""
+    snapshot = None
     with locked_board() as data:
         try:
             card = find_card(data, card_id)
         except IdeasError:
-            return  # deleted meanwhile
+            return None  # deleted meanwhile
         if card.get("running") != PHASES[command] or not run_id or card.get("run_id") != run_id:
-            return  # cancelled or replaced by a newer run
+            return None  # cancelled or replaced by a newer run
         card.update(running=None, pid=None, pid_start=None, run_id=None)
+        # Only implementation has a meaningful outcome; a plan result does not.
+        card["outcome"] = ("ok" if ok else "error") if command == "implement" else ""
         if ok:
             card["error"] = ""
             if command == "plan":
-                card["plan"] = output
+                clean, evaluation, reason, files = parse_install_trailer(output)
+                card["plan"] = clean
+                card["install_eval"] = evaluation
+                card["install_reason"] = reason
+                card["install_files"] = files
+                card["save_for_install"] = False
+                clear_install_results(card)
                 record(card, "plan", "plan generated")
             else:
                 card["result"] = output
+                if card.get("save_for_install"):
+                    if install_plan_valid(card):
+                        card["install_status"] = "pending"
+                        card["install_token"] = run_id
+                        snapshot = {
+                            "card_id": card_id,
+                            "token": run_id,
+                            "title": card.get("title", ""),
+                            "source_root": source_root,
+                            "files": list(card.get("install_files") or []),
+                        }
+                    else:
+                        card["install_status"] = "error"
+                        card["install_commit"] = ""
+                        card["install_error"] = (
+                            "The stored installation files are no longer valid; nothing was promoted."
+                        )
+                        card["install_token"] = None
                 record(card, "done", "implemented")
         else:
             card["error"] = error
             card["updated"] = now()
+    return snapshot
 
 
 def read_text(path, limit=1 << 20):
@@ -627,6 +846,9 @@ def run_worker(card_id, command, run_id):
         agent, workdir = card["agent"], card.get("workdir", "")
         title, notes, plan = card["title"], card.get("notes", ""), card.get("plan", "")
         feedback = card.get("feedback", "")
+        language = card.get("language")
+        if language not in LANGUAGES:
+            language = DEFAULT_LANGUAGE
     if command == "plan":
         if feedback:
             prompt = PLAN_FEEDBACK_PROMPT.format(title=title, notes=notes, plan=plan or "(none)", feedback=feedback)
@@ -634,6 +856,7 @@ def run_worker(card_id, command, run_id):
             prompt = PLAN_PROMPT.format(title=title, notes=notes)
     else:
         prompt = IMPLEMENT_PROMPT.format(title=title, notes=notes, plan=plan)
+    prompt += "\n\n" + LANGUAGE_TAIL.format(language=LANGUAGES[language])
     try:
         if not workdir:
             workdir = scratch_dir(card_id)
@@ -646,7 +869,19 @@ def run_worker(card_id, command, run_id):
         stderr = strip_ansi(read_text(err_path(card_id, command))).strip()
         output, agent_error = extract_output(agent, card_id, command, stdout)
         if proc.returncode == 0 and output and not agent_error:
-            finish(card_id, command, run_id, True, output, "")
+            snapshot = finish(card_id, command, run_id, True, output, "", workdir)
+            if snapshot:
+                try:
+                    commit, promote_error = promote_install_files(
+                        install_repo_root(),
+                        snapshot["source_root"],
+                        snapshot["files"],
+                        snapshot["card_id"],
+                        snapshot["title"],
+                    )
+                except BaseException as exc:  # promotion must never fail the run
+                    commit, promote_error = "", f"{exc.__class__.__name__}: {exc}"
+                record_install_result(snapshot, commit, promote_error)
             return 0
         if agent_error:
             reason = agent_error
@@ -663,6 +898,273 @@ def run_worker(card_id, command, run_id):
 
 def cmd_worker(args):
     sys.exit(run_worker(args.id, args.command, args.run_id))
+
+
+# ------------------------------------------------------- install promotion
+
+def install_repo_root():
+    """Locate the Mixtap3 git checkout a fresh installation would come from."""
+    env = os.environ.get("MIXTAP3_IDEAS_REPO") or os.environ.get("MIXTAP3_REPO")
+    if env:
+        return os.path.realpath(os.path.expanduser(env))
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    marker = os.path.join(config, "mixtap3", "repo")
+    try:
+        with open(marker, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line:
+                    return os.path.realpath(os.path.expanduser(line))
+    except OSError:
+        pass
+    return os.path.realpath(os.path.join(os.path.expanduser("~"), ".mixtap3"))
+
+
+def run_git(repo, *args, env=None):
+    return subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True, timeout=60, env=env
+    )
+
+
+def manifest_paths(repo):
+    """Paths listed in column 5 (index 4) of a config/quickshell/components.tsv."""
+    paths = set()
+    try:
+        with open(os.path.join(repo, "config", "quickshell", "components.tsv"), encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip() or line.startswith("#"):
+                    continue
+                columns = line.rstrip("\n").split("\t")
+                if len(columns) < 5:
+                    continue
+                for rel in columns[4].split(","):
+                    rel = rel.strip().rstrip("/")
+                    if rel:
+                        paths.add(rel)
+    except OSError:
+        pass
+    return paths
+
+
+def manifest_covers(rel, paths):
+    return any(rel == base or rel.startswith(base + "/") for base in paths)
+
+
+def _atomic_copy(src, dst):
+    parent = os.path.dirname(dst)
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".mixtap3-promote-")
+    os.close(fd)
+    try:
+        shutil.copy2(src, tmp)  # keeps the mode, including the executable bit
+        os.replace(tmp, dst)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _backup_file(dst, rel, backup_root):
+    if not os.path.lexists(dst):
+        return False
+    path = os.path.join(backup_root, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.copy2(dst, path, follow_symlinks=False)
+    return True
+
+
+def _restore_backup(dst, rel, backup_root):
+    path = os.path.join(backup_root, *rel.split("/"))
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dst), prefix=".mixtap3-restore-")
+    os.close(fd)
+    try:
+        shutil.copy2(path, tmp, follow_symlinks=False)
+        os.replace(tmp, dst)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _commit_subject(card_id, title):
+    first = (title or "").strip().splitlines()
+    first = first[0].strip() if first else ""
+    subject = f"Ideas {card_id}: {first}" if first else f"Ideas {card_id}"
+    return subject.strip()[:120]
+
+
+def _commit_promotion(repo, gitdir, files, card_id, title):
+    head_proc = run_git(repo, "rev-parse", "--verify", "HEAD")
+    if head_proc.returncode != 0 or not head_proc.stdout.strip():
+        return "", "repo has no HEAD"
+    head = head_proc.stdout.strip()
+    head_tree_proc = run_git(repo, "rev-parse", "HEAD^{tree}")
+    if head_tree_proc.returncode != 0:
+        return "", "repo has no HEAD"
+    index_dir = tempfile.mkdtemp(dir=gitdir, prefix="mixtap3-ideas-index-")
+    env = os.environ.copy()
+    env["GIT_INDEX_FILE"] = os.path.join(index_dir, "index")
+    try:
+        if run_git(repo, "read-tree", "HEAD", env=env).returncode != 0:
+            return "", "cannot read the repository index"
+        added = run_git(repo, "add", "-A", "--", *files, env=env)
+        if added.returncode != 0:
+            return "", f"git add failed: {added.stderr.strip()}"
+        tree_proc = run_git(repo, "write-tree", env=env)
+        if tree_proc.returncode != 0:
+            return "", "cannot write the repository tree"
+        tree = tree_proc.stdout.strip()
+        if tree == head_tree_proc.stdout.strip():
+            short = run_git(repo, "rev-parse", "--short", "HEAD")
+            return short.stdout.strip(), ""
+        commit_env = env.copy()
+        name = run_git(repo, "config", "--get", "user.name")
+        email = run_git(repo, "config", "--get", "user.email")
+        if (
+            name.returncode != 0
+            or email.returncode != 0
+            or not name.stdout.strip()
+            or not email.stdout.strip()
+        ):
+            commit_env.update(
+                {
+                    "GIT_AUTHOR_NAME": "Mixtap3 Ideas",
+                    "GIT_AUTHOR_EMAIL": "ideas@mixtap3.invalid",
+                    "GIT_COMMITTER_NAME": "Mixtap3 Ideas",
+                    "GIT_COMMITTER_EMAIL": "ideas@mixtap3.invalid",
+                }
+            )
+        body = "Promoted from the Ideas board after successful implementation.\n\nFiles:\n" + "\n".join(
+            f"- {rel}" for rel in files
+        )
+        commit = subprocess.run(
+            [
+                "git",
+                "commit-tree",
+                tree,
+                "-p",
+                head,
+                "-m",
+                _commit_subject(card_id, title),
+                "-m",
+                body,
+            ],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=commit_env,
+        )
+        if commit.returncode != 0:
+            return "", f"commit failed: {commit.stderr.strip()}"
+        new_head = commit.stdout.strip()
+        update = run_git(repo, "update-ref", "HEAD", new_head, head)
+        if update.returncode != 0:
+            return "", "the repository HEAD moved while promoting; the files were copied but not committed"
+        # Keep the real index consistent for the promoted paths without
+        # disturbing anything else the user had staged.
+        if run_git(repo, "reset", "-q", "HEAD", "--", *files).returncode != 0:
+            return "", "the files were committed but the index could not be refreshed"
+        short = run_git(repo, "rev-parse", "--short", "HEAD")
+        return short.stdout.strip(), ""
+    finally:
+        shutil.rmtree(index_dir, ignore_errors=True)
+
+
+def promote_install_files(repo_root, source_root, files, card_id="", title=""):
+    """Copy an accepted idea's files into the Mixtap3 checkout and commit them.
+
+    Returns (short_hash, "") on success or ("", error). Preflight runs before
+    any file is touched; a file or git failure leaves no commit."""
+    repo = os.path.realpath(os.path.expanduser(repo_root or ""))
+    source = os.path.realpath(os.path.expanduser(source_root or ""))
+    files = list(dict.fromkeys(files or []))
+    if not files:
+        return "", "No installation files to promote"
+    if not os.path.isfile(os.path.join(repo, "config", "quickshell", "components.tsv")):
+        return "", "not a Mixtap3 git checkout"
+    top = run_git(repo, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or os.path.realpath(top.stdout.strip() or os.sep) != repo:
+        return "", "not a Mixtap3 git checkout"
+    gitdir_proc = run_git(repo, "rev-parse", "--git-dir")
+    if gitdir_proc.returncode != 0:
+        return "", "not a Mixtap3 git checkout"
+    gitdir = gitdir_proc.stdout.strip()
+    if not os.path.isabs(gitdir):
+        gitdir = os.path.join(repo, gitdir)
+    gitdir = os.path.realpath(gitdir)
+    # Preflight (no changes): manifest coverage for deployed paths.
+    effective = manifest_paths(repo)
+    if "config/quickshell/components.tsv" in files:
+        effective |= manifest_paths(source)
+    actions = []
+    for rel in files:
+        if not install_path_allowed(rel):
+            return "", f"invalid path: {rel}"
+        if rel.startswith(("config/", "home/")) and not manifest_covers(rel, effective):
+            return "", f"{rel} is not covered by config/quickshell/components.tsv"
+        src = os.path.join(source, *rel.split("/"))
+        dst = os.path.join(repo, *rel.split("/"))
+        if os.path.lexists(src):
+            if not stat.S_ISREG(os.lstat(src).st_mode):
+                return "", f"not a regular file: {rel}"
+            real_src = os.path.realpath(src)
+            if not (real_src == source or real_src.startswith(source + os.sep)):
+                return "", f"{rel} is outside the source directory"
+            mode = "inplace" if real_src == os.path.realpath(dst) else "copy"
+            actions.append((mode, rel, src, dst))
+        elif run_git(repo, "ls-files", "--error-unmatch", "--", rel).returncode == 0:
+            actions.append(("delete", rel, src, dst))
+        elif os.path.lexists(dst):
+            actions.append(("delete", rel, src, dst))
+        else:
+            return "", f"missing file: {rel}"
+    # Execute under the repository's promotion lock.
+    lock_fd = os.open(os.path.join(gitdir, "mixtap3-ideas-promote.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    backup_root = tempfile.mkdtemp(prefix="mixtap3-ideas-backup-")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        applied = []
+        try:
+            for mode, rel, src, dst in actions:
+                if mode == "inplace":
+                    continue  # the agent already edited the checkout itself
+                had_backup = _backup_file(dst, rel, backup_root)
+                if mode == "copy":
+                    _atomic_copy(src, dst)
+                elif os.path.lexists(dst):
+                    os.unlink(dst)
+                applied.append((rel, dst, had_backup))
+        except BaseException as exc:
+            for rel, dst, had_backup in reversed(applied):
+                with contextlib.suppress(OSError):
+                    if had_backup:
+                        _restore_backup(dst, rel, backup_root)
+                    elif os.path.lexists(dst):
+                        os.unlink(dst)
+            return "", f"{exc.__class__.__name__}: {exc}"
+        return _commit_promotion(repo, gitdir, files, card_id, title)
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+        shutil.rmtree(backup_root, ignore_errors=True)
+
+
+def record_install_result(snapshot, commit, error):
+    """Store a promotion result on the card, unless a newer run took over."""
+    with locked_board() as data:
+        try:
+            card = find_card(data, snapshot["card_id"])
+        except IdeasError:
+            return
+        if card.get("install_token") != snapshot["token"]:
+            return
+        card["install_commit"] = "" if error else commit
+        card["install_error"] = error or ""
+        card["install_status"] = "error" if error else "saved"
+        card["install_token"] = None
+        card["updated"] = now()
 
 
 # ------------------------------------------------------------------- cli
@@ -685,6 +1187,7 @@ def build_parser():
     p.add_argument("--notes", default="")
     p.add_argument("--workdir", default="")
     p.add_argument("--agent", default="")
+    p.add_argument("--language", choices=list(LANGUAGES))
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("edit")
@@ -693,6 +1196,7 @@ def build_parser():
     p.add_argument("--notes")
     p.add_argument("--workdir")
     p.add_argument("--agent")
+    p.add_argument("--language", choices=list(LANGUAGES))
     p.set_defaults(func=cmd_edit)
 
     p = sub.add_parser("delete")
@@ -704,15 +1208,22 @@ def build_parser():
     p.add_argument("status")
     p.set_defaults(func=cmd_move)
 
+    p = sub.add_parser("save-install")
+    p.add_argument("id")
+    p.add_argument("state", choices=["on", "off"])
+    p.set_defaults(func=cmd_save_install)
+
     p = sub.add_parser("plan")
     p.add_argument("id")
     p.add_argument("--agent", default="")
     p.add_argument("--feedback", default="")
+    p.add_argument("--language", choices=list(LANGUAGES))
     p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser("implement")
     p.add_argument("id")
     p.add_argument("--agent", default="")
+    p.add_argument("--language", choices=list(LANGUAGES))
     p.set_defaults(func=cmd_implement)
 
     p = sub.add_parser("cancel")
