@@ -211,10 +211,7 @@ Item {
 
             sourceComponent: root.activeSourceComponent
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: SettingsService.barAtBottom ? parent.top : undefined
-            anchors.bottom: SettingsService.barAtBottom ? undefined : parent.bottom
-            anchors.topMargin: SettingsService.barAtBottom ? Math.round(root.safeMarginY / 2) : 0
-            anchors.bottomMargin: SettingsService.barAtBottom ? 0 : Math.round(root.safeMarginY / 2)
+            y: SettingsService.barAtBottom ? Math.round(root.safeMarginY / 2) : Math.round(parent.height - height - root.safeMarginY / 2)
             width: root.contentWidth
             height: root.contentHeight
             opacity: (root.isClosing ? Math.min(1, Math.max(0, (root.openProgress - 0.4) / 0.6)) : Math.min(1, Math.max(0, (root.openProgress - 0.2) / 0.8))) * root.contentCrossFade

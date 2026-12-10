@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The wallpaper selector showed no wallpapers with the Convex bar at the bottom, because the drawer's height binding was broken by conditional anchors at startup. The Convex and Island bars now position with `y` instead of switching top/bottom anchors.
+
 ## [1.0.0] - 2026-12-10
 
 First public release of Mixtap3.
