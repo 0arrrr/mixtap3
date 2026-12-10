@@ -41,7 +41,7 @@ Item {
         else if (ctrl && event.key === Qt.Key_Down)
             editor.shiftZone(wid, 1);
         else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)
-            editor.moveTo(wid, "hidden", editor.modelFor("hidden").count);
+            editor.moveKeyed(wid, "hidden", editor.modelFor("hidden").count);
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space || event.key === Qt.Key_Menu)
             editor.openMenuFor(root, face.width / 2, face.height);
         else

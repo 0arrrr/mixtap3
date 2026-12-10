@@ -338,10 +338,17 @@ Item {
         dragId = "";
         dragFrom = "";
         dragging = false;
-        if (drop && zone !== "")
+        if (drop && zone !== "") {
             Qt.callLater(() => {
                 return moveTo(wid, zone, index);
             });
+        } else {
+            // A change that arrived from elsewhere during the drag is applied now.
+            const stored = SettingsService.barLayouts ? SettingsService.barLayouts[style] : null;
+            if (stored && canon(stored) !== lastCommitted)
+                load();
+
+        }
     }
 
     // ---- context menu --------------------------------------------------

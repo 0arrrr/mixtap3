@@ -36,6 +36,7 @@ Item {
     // Bar Style Interface
     readonly property real leftWidth: 0
     readonly property real rightWidth: 0
+    property string lastIslandLayout: JSON.stringify(SettingsService.barLayouts ? SettingsService.barLayouts.island : null)
     readonly property bool singlePill: SettingsService.islandSinglePill
     // Span of the visible pills: from the first (left or center) to the last (right or center).
     readonly property real spanX: singlePill ? centerPill.x : ((leftPill && leftPill.hasContent) ? leftPill.x : centerPill.x)
@@ -109,7 +110,9 @@ Item {
             let ids = pill.ids;
             for (let i = 0; i < ids.length; i++) {
                 let info = BarWidgetCatalog.info(ids[i]);
-                if (info && info.opens && info.opens.indexOf(panel) !== -1)
+                // The automatic item only claims the panel it shows right now.
+                let opens = ids[i] === "mediaOrControl" ? [islandBar.hasPlayingMedia ? "music" : "controlCenter"] : (info && info.opens ? info.opens : []);
+                if (opens.indexOf(panel) !== -1)
                     return zones[z];
 
             }
@@ -313,6 +316,11 @@ Item {
         }
 
         function onBarLayoutsChanged() {
+            let seen = JSON.stringify(SettingsService.barLayouts ? SettingsService.barLayouts.island : null);
+            if (seen === islandBar.lastIslandLayout)
+                return ;
+
+            islandBar.lastIslandLayout = seen;
             if (islandBar.isOpen || islandBar.isRemoving)
                 islandBar.closeImmediately();
 
