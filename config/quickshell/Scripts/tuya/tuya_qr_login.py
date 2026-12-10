@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ CLIENT_ID = "HA_3y9q4ak7g4ephrvke"
 SCHEMA = "haauthorize"
 VENV = "~/.local/share/mixtap3/tuya-sdk"
 POLL_SECONDS = 2.0
+USER_CODE_ENV = "MIXTAP3_TUYA_USER_CODE"  # json mode: keeps the code out of argv
 PIP_PACKAGES = ["tuya-device-sharing-sdk", "qrcode"]
 SETUP_TIMEOUT = 600  # seconds for venv creation and pip install
 
@@ -221,11 +223,39 @@ def venv_python():
     return os.path.join(venv_dir(), "bin", "python")
 
 
-def setup_commands(venv=None):
-    """Argument arrays that create the SDK virtual environment (no shell)."""
+def venv_is_broken(venv=None):
+    """True when the venv directory exists but its interpreter does not run."""
+    venv = venv or venv_dir()
+    if not os.path.isdir(venv):
+        return False
+    try:
+        done = subprocess.run(
+            [os.path.join(venv, "bin", "python"), "-c", "pass"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return done.returncode != 0
+
+
+def setup_commands(venv=None, clear=False):
+    """Argument arrays that create the SDK virtual environment (no shell).
+
+    `clear` rebuilds a broken environment (for example after a Python upgrade).
+    """
     venv = venv or venv_dir()
     return [
-        [sys.executable, "-m", "venv", "--system-site-packages", venv],
+        [
+            sys.executable,
+            "-m",
+            "venv",
+            *(["--clear"] if clear else []),
+            "--system-site-packages",
+            venv,
+        ],
         [
             os.path.join(venv, "bin", "pip"),
             "install",
@@ -234,6 +264,10 @@ def setup_commands(venv=None):
             *PIP_PACKAGES,
         ],
     ]
+
+
+def _raise_interrupt(signum, frame):
+    raise KeyboardInterrupt
 
 
 def emit(event, **fields):
@@ -276,7 +310,7 @@ def run_setup(runner=subprocess.run):
         ("pip", "Installing the Tuya login packages..."),
     ]
     try:
-        for (step, text), command in zip(steps, setup_commands()):
+        for (step, text), command in zip(steps, setup_commands(clear=venv_is_broken())):
             emit("setup", step=step, message=text)
             done = runner(
                 command,
@@ -300,7 +334,7 @@ def run_setup(runner=subprocess.run):
 def run_json_login(args, sdk):
     """Login with JSON-line events; devices go to a private temp dir and are imported."""
     login_cls, manager_cls = sdk
-    user_code = (args.user_code or "").strip()
+    user_code = (os.environ.pop(USER_CODE_ENV, "") or args.user_code or "").strip()
     if not user_code:
         emit("error", message="A User Code is required.")
         return 1
@@ -370,6 +404,8 @@ def main(argv=None):
         return run_setup()
     sdk = load_sdk()
     if args.json:
+        # A plain SIGTERM would skip the cleanup of the temp dir with the keys.
+        signal.signal(signal.SIGTERM, _raise_interrupt)
         if sdk is None:
             emit("error", code="no_sdk", message="The Tuya login component is not installed.")
             return 1

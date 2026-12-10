@@ -33,13 +33,19 @@ Item {
         return /^[A-Za-z0-9]+$/.test(code);
     }
 
-    function _start(command) {
+    function _start(command, env) {
         _next = "";
+        proc.environment = env || ({
+        });
         proc.command = command;
         proc.running = true;
     }
 
     function start() {
+        // A cancelled process may still be exiting; its exit must not hit the new run.
+        if (proc.running)
+            return ;
+
         let code = userCode.trim();
         if (!_validCode(code)) {
             formError = "Enter your User Code (letters and digits only).";
@@ -57,7 +63,10 @@ Item {
     function _runLogin() {
         state = "requesting";
         statusText = "Requesting the QR code...";
-        _start([_python, _script, "--json", "--user-code", userCode, "--timeout", "180"]);
+        // The User Code goes through the environment, not the command line.
+        _start([_python, _script, "--json", "--timeout", "180"], {
+            "MIXTAP3_TUYA_USER_CODE": userCode
+        });
     }
 
     function cancel() {
@@ -219,7 +228,7 @@ Item {
 
                 ThemedButton {
                     text: "Generate QR"
-                    disabled: root.userCode.trim() === ""
+                    disabled: root.userCode.trim() === "" || proc.running
                     onClicked: root.start()
                 }
 
@@ -309,6 +318,7 @@ Item {
                 ThemedButton {
                     visible: root.state === "error"
                     text: "Retry"
+                    disabled: proc.running
                     onClicked: root.start()
                 }
 

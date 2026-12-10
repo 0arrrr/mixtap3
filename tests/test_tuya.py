@@ -611,7 +611,22 @@ class ShutdownHookTests(TuyaTestCase):
         self.assertTrue(
             tuya.system_is_stopping(fake({"is-system-running": "running\n", "list-jobs": jobs}))
         )
-        self.assertFalse(tuya.system_is_stopping(mock.Mock(side_effect=OSError)))
+        self.assertFalse(
+            tuya.system_is_stopping(mock.Mock(side_effect=OSError), exists=lambda p: False)
+        )
+
+    def test_system_is_stopping_falls_back_without_a_bus(self):
+        no_bus = lambda cmd, **kw: types.SimpleNamespace(stdout="", returncode=1)  # noqa: E731
+        self.assertFalse(tuya.system_is_stopping(no_bus, exists=lambda p: False))
+        self.assertTrue(
+            tuya.system_is_stopping(no_bus, exists=lambda p: p == "/run/nologin")
+        )
+        self.assertTrue(
+            tuya.system_is_stopping(
+                mock.Mock(side_effect=OSError),
+                exists=lambda p: p == "/run/systemd/shutdown/scheduled",
+            )
+        )
 
     def test_system_is_stopping_uses_argument_arrays(self):
         run = mock.Mock(return_value=types.SimpleNamespace(stdout="running", returncode=0))

@@ -704,8 +704,18 @@ def cmd_config(args):
     return result
 
 
-def system_is_stopping(run=subprocess.run):
-    """True while the machine is shutting down, rebooting or halting."""
+SHUTDOWN_MARKERS = ("/run/systemd/shutdown/scheduled", "/run/nologin")
+
+
+def system_is_stopping(run=subprocess.run, exists=os.path.exists):
+    """True while the machine is shutting down, rebooting or halting.
+
+    Late in a shutdown the bus can already be gone and systemctl prints
+    nothing on stdout. Then fall back to the files systemd and shutdown(8)
+    leave behind (a scheduled shutdown, /run/nologin). Without such a marker
+    the answer is "not stopping": a missed lights-off is better than turning
+    the lights off on a manual service restart.
+    """
 
     def systemctl(*cmd):
         done = run(
@@ -718,11 +728,14 @@ def system_is_stopping(run=subprocess.run):
         return done.stdout or ""
 
     try:
-        if systemctl("is-system-running").strip() == "stopping":
+        state = systemctl("is-system-running").strip()
+        if state == "stopping":
             return True
+        if state == "":
+            return any(exists(path) for path in SHUTDOWN_MARKERS)
         jobs = systemctl("list-jobs", "--no-legend")
     except (OSError, subprocess.SubprocessError):
-        return False
+        return any(exists(path) for path in SHUTDOWN_MARKERS)
     return any(target in jobs for target in SHUTDOWN_TARGETS)
 
 

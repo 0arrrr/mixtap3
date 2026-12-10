@@ -152,6 +152,43 @@ class JsonModeTests(unittest.TestCase):
         events = [json.loads(line) for line in out.getvalue().splitlines()]
         return code, events, out.getvalue() + err.getvalue(), imp
 
+    def test_user_code_from_env_not_argv(self):
+        seen = []
+        mod = fake_sdk([self.OK])
+        orig = mod.LoginControl.qr_code
+
+        def spy(self_, client_id, schema, user_code):
+            seen.append(user_code)
+            return orig(self_, client_id, schema, user_code)
+
+        mod.LoginControl.qr_code = spy
+        with mock.patch.dict(os.environ, {qr.USER_CODE_ENV: " envcode "}):
+            code, events, _, _ = self.run_json([], mod)
+            self.assertNotIn(qr.USER_CODE_ENV, os.environ)  # consumed
+        self.assertEqual((code, seen), (0, ["envcode"]))
+
+    def test_sigterm_cleans_up_the_devices_file(self):
+        import signal as sig
+
+        paths = []
+
+        def term(path):
+            paths.append(Path(path))
+            os.kill(os.getpid(), sig.SIGTERM)
+            return {"ok": True, "imported": ["Lamp"], "skipped": []}
+
+        old = sig.getsignal(sig.SIGTERM)
+        self.addCleanup(sig.signal, sig.SIGTERM, old)
+        out = io.StringIO()
+        with mock.patch.dict(sys.modules, {"tuya_sharing": fake_sdk([self.OK])}), \
+                mock.patch.object(qr, "qr_matrix", return_value=["1"]), \
+                mock.patch.object(qr, "run_import", side_effect=term), \
+                redirect_stdout(out):
+            code = qr.main(["--json", "--user-code", "ok"])
+        self.assertEqual(code, 130)
+        self.assertFalse(paths[0].exists())
+        self.assertFalse(paths[0].parent.exists())
+
     def test_event_sequence_and_no_secrets(self):
         code, events, text, imp = self.run_json(
             ["--user-code", "ok"], fake_sdk([(False, {}), self.OK]))
@@ -230,6 +267,27 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(pip_cmd[1], "install")
         self.assertIn("tuya-device-sharing-sdk", pip_cmd)
         self.assertIn("qrcode", pip_cmd)
+
+    def test_clear_flag_only_when_requested(self):
+        self.assertNotIn("--clear", qr.setup_commands("/tmp/v")[0])
+        cmd = qr.setup_commands("/tmp/v", clear=True)[0]
+        self.assertEqual(cmd[1:], ["-m", "venv", "--clear", "--system-site-packages", "/tmp/v"])
+
+    def test_venv_is_broken(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(qr.venv_is_broken(tmp))  # dir without an interpreter
+            self.assertFalse(qr.venv_is_broken(os.path.join(tmp, "missing")))
+            ok = types.SimpleNamespace(returncode=0)
+            with mock.patch.object(qr.subprocess, "run", return_value=ok):
+                self.assertFalse(qr.venv_is_broken(tmp))
+
+    def test_setup_recreates_a_broken_venv(self):
+        with mock.patch.object(qr, "venv_is_broken", return_value=True):
+            code, calls, _ = self.run_setup([0, 0])
+        self.assertIn("--clear", calls[0])
+        with mock.patch.object(qr, "venv_is_broken", return_value=False):
+            code, calls, _ = self.run_setup([0, 0])
+        self.assertNotIn("--clear", calls[0])
 
     def run_setup(self, returncodes):
         calls = []

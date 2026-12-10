@@ -1170,41 +1170,65 @@ const TUYA_SDK_VENV: &str = ".local/share/mixtap3/tuya-sdk";
 /// the machine stops. It is a oneshot that stays active, so systemd runs
 /// ExecStop at shutdown; ordering after the network keeps the network up
 /// until the lights are off. `%h` in a system unit is root's home, not the
-/// User= home, so the helper path is written out in full.
+/// User= home, so the helper path is written out in full. The path is
+/// double-quoted for systemd, so a home with spaces still works. The unit
+/// is ordered after D-Bus as well, so `systemctl` can still reach the bus
+/// while ExecStop runs.
 fn tuya_shutdown_unit(user: &str, helper_path: &Path) -> String {
     format!(
         "[Unit]\n\
          Description=Mixtap3: turn the Tuya lights off at shutdown\n\
          Wants=network-online.target\n\
-         After=network-online.target NetworkManager.service\n\
+         After=network-online.target NetworkManager.service dbus.service dbus.socket\n\
          \n\
          [Service]\n\
          Type=oneshot\n\
          RemainAfterExit=yes\n\
          User={user}\n\
          ExecStart=/bin/true\n\
-         ExecStop=/usr/bin/python3 {} shutdown-hook\n\
+         ExecStop=/usr/bin/python3 \"{}\" shutdown-hook\n\
          TimeoutStopSec=15\n\
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
-        helper_path.display()
+        systemd_quote(&helper_path.display().to_string())
     )
 }
 
-/// The commands that create or refresh the SDK virtual environment.
-fn tuya_venv_commands(venv: &Path) -> Vec<(String, Vec<String>)> {
+/// Escape a string for use inside double quotes in a systemd unit.
+fn systemd_quote(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%")
+}
+
+/// True when the venv exists but its interpreter no longer runs (for
+/// example after a Python upgrade), so it has to be recreated.
+fn tuya_venv_broken(venv: &Path) -> bool {
+    venv.is_dir()
+        && !Command::new(venv.join("bin/python"))
+            .args(["-c", "pass"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+}
+
+/// The commands that create or refresh the SDK virtual environment;
+/// `clear` rebuilds a broken one.
+fn tuya_venv_commands(venv: &Path, clear: bool) -> Vec<(String, Vec<String>)> {
     let venv_arg = venv.display().to_string();
+    let mut create = strs(["-m", "venv"]);
+    if clear {
+        create.push("--clear".to_string());
+    }
+    create.push("--system-site-packages".to_string());
+    create.push(venv_arg.clone());
     vec![
-        (
-            "python3".to_string(),
-            vec![
-                "-m".to_string(),
-                "venv".to_string(),
-                "--system-site-packages".to_string(),
-                venv_arg.clone(),
-            ],
-        ),
+        ("python3".to_string(), create),
         (
             format!("{venv_arg}/bin/pip"),
             strs([
@@ -1253,7 +1277,7 @@ pub(crate) fn configure_tuya(
     } else {
         let venv = ctx.home.join(TUYA_SDK_VENV);
         let mut ok = true;
-        for (program, args) in tuya_venv_commands(&venv) {
+        for (program, args) in tuya_venv_commands(&venv, tuya_venv_broken(&venv)) {
             if !ctx.run(&program, &args) {
                 ok = false;
                 break;
@@ -2677,9 +2701,11 @@ mod tests {
         assert!(unit.contains("User=alice\n"));
         assert!(unit.contains("RemainAfterExit=yes\n"));
         assert!(unit.contains(
-            "ExecStop=/usr/bin/python3 /home/alice/.config/quickshell/Scripts/tuya/mixtap3_tuya.py shutdown-hook\n"
+            "ExecStop=/usr/bin/python3 \"/home/alice/.config/quickshell/Scripts/tuya/mixtap3_tuya.py\" shutdown-hook\n"
         ));
-        assert!(unit.contains("After=network-online.target NetworkManager.service\n"));
+        assert!(unit.contains(
+            "After=network-online.target NetworkManager.service dbus.service dbus.socket\n"
+        ));
         assert!(unit.contains("WantedBy=multi-user.target"));
         assert!(
             !unit.contains("%h"),
@@ -2688,8 +2714,44 @@ mod tests {
     }
 
     #[test]
+    fn tuya_shutdown_unit_quotes_a_path_with_spaces() {
+        let unit = tuya_shutdown_unit("bob", Path::new("/home/bob smith/x\"y%z/mixtap3_tuya.py"));
+        assert!(
+            unit.contains(
+                "ExecStop=/usr/bin/python3 \"/home/bob smith/x\\\"y%%z/mixtap3_tuya.py\" shutdown-hook\n"
+            ),
+            "{unit:?}"
+        );
+    }
+
+    #[test]
+    fn tuya_venv_is_recreated_when_broken() {
+        let venv = Path::new("/home/a/.local/share/mixtap3/tuya-sdk");
+        let plain = tuya_venv_commands(venv, false);
+        assert!(!plain[0].1.contains(&"--clear".to_string()));
+        let cleared = tuya_venv_commands(venv, true);
+        assert_eq!(
+            cleared[0].1,
+            strs([
+                "-m",
+                "venv",
+                "--clear",
+                "--system-site-packages",
+                "/home/a/.local/share/mixtap3/tuya-sdk"
+            ])
+        );
+        assert!(!tuya_venv_broken(Path::new("/nonexistent/tuya-sdk")));
+        let dir = temp_dir("tuya-venv").expect("temp dir");
+        assert!(
+            tuya_venv_broken(dir.path()),
+            "a dir without python is broken"
+        );
+    }
+
+    #[test]
     fn tuya_venv_commands_are_argument_arrays() {
-        let commands = tuya_venv_commands(Path::new("/home/a/.local/share/mixtap3/tuya-sdk"));
+        let commands =
+            tuya_venv_commands(Path::new("/home/a/.local/share/mixtap3/tuya-sdk"), false);
         assert_eq!(commands.len(), 2);
         assert_eq!(commands[0].0, "python3");
         assert_eq!(
