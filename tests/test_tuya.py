@@ -23,13 +23,20 @@ from theme_appliers import tuya as tuya_applier
 
 FAKE_STATE = {}  # device id -> state used by the fake devices
 CALLS = []  # (device id, method, args)
+DISCOVERY = {}  # device id -> (ip, version) the fake LAN scan finds
+BAD_ADDRESSES = set()  # addresses that do not answer
+FIND_CALLS = []  # device ids passed to find_device
+UNREACHABLE = {"Error": "Network Error: Unable to Connect", "Err": "901"}
 
 
 class FakeBase:
     def __init__(self, dev_id, address=None, local_key="", **kwargs):
         self.id = dev_id
         self.address = address
+        self.version = kwargs.get("version")
         self.kwargs = kwargs
+        if address == "Auto" and dev_id in DISCOVERY:
+            self.address, self.version = DISCOVERY[dev_id]
         CALLS.append((dev_id, "init", (kwargs.get("persist"),)))
 
     def _rec(self, name, *args):
@@ -42,6 +49,8 @@ class FakeBase:
 
 class FakeBulb(FakeBase):
     def state(self):
+        if self.address in BAD_ADDRESSES:
+            return dict(UNREACHABLE)
         st = FAKE_STATE[self.id]
         if "Error" in st:
             return dict(st)
@@ -71,13 +80,25 @@ class FakeBulb(FakeBase):
 
 class FakeDevice(FakeBase):
     def status(self):
+        if self.address in BAD_ADDRESSES:
+            return dict(UNREACHABLE)
         return FAKE_STATE[self.id]
 
     def set_value(self, dp, value):
         return self._rec("set_value", dp, value)
 
 
-FAKE_MODULE = types.SimpleNamespace(BulbDevice=FakeBulb, Device=FakeDevice)
+def fake_find_device(dev_id=None, address=None):
+    FIND_CALLS.append(dev_id)
+    if dev_id in DISCOVERY:
+        ip, version = DISCOVERY[dev_id]
+        return {"ip": ip, "version": str(version), "id": dev_id}
+    return {"ip": None, "version": None, "id": None}
+
+
+FAKE_MODULE = types.SimpleNamespace(
+    BulbDevice=FakeBulb, Device=FakeDevice, find_device=fake_find_device
+)
 
 WIZARD = [
     {
@@ -150,6 +171,9 @@ class TuyaTestCase(unittest.TestCase):
         self.addCleanup(settle.stop)
         FAKE_STATE.clear()
         CALLS.clear()
+        DISCOVERY.clear()
+        BAD_ADDRESSES.clear()
+        FIND_CALLS.clear()
 
     def write_config(self, devices, sync_theme=True, **extra):
         tuya.save_config(
@@ -337,6 +361,198 @@ class LightTests(TuyaTestCase):
         self.assertEqual(code, 1)
         code, _ = self.run_cli("light", "bogus")
         self.assertEqual(code, 1)
+
+
+class DiscoveryTests(TuyaTestCase):
+    def saved(self):
+        return json.loads(self.cfg.read_text())
+
+    def test_auto_device_gets_ip_and_version_cached_after_status(self):
+        self.write_config([light("Luz", "L1"), vacuum()], sync_theme=False)
+        FAKE_STATE["L1"] = {"is_on": True, "mode": "white", "brightness": 10, "rgb": (0, 0, 0)}
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        DISCOVERY["V1"] = ("192.168.1.9", 3.4)
+        code, data = self.run_cli("status")
+        self.assertEqual(code, 0)
+        self.assertTrue(all(d["online"] for d in data["devices"]))
+        config = self.saved()
+        lamp, robot = config["devices"]
+        self.assertEqual((robot["ip"], robot["version"]), ("192.168.1.9", 3.4))
+        self.assertEqual((lamp["ip"], lamp["version"]), ("1.2.3.4", 3.3))
+        self.assertFalse(config["sync_theme"])
+        self.assertEqual(config["devices"][1]["name"], "Robot")
+        self.assertEqual(stat.S_IMODE(os.stat(self.cfg).st_mode), 0o600)
+
+    def test_status_always_uses_the_long_deadline(self):
+        deadlines = []
+        real = tuya._in_threads
+
+        def spy(items, worker, deadline):
+            deadlines.append(deadline)
+            return real(items, worker, deadline)
+
+        self.write_config([light()])
+        FAKE_STATE["L1"] = {"is_on": True, "mode": "white", "brightness": 1, "rgb": (0, 0, 0)}
+        with mock.patch.object(tuya, "_in_threads", spy):
+            self.run_cli("status")
+            self.write_config([light(), vacuum()])
+            FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+            self.run_cli("status")
+        self.assertEqual(deadlines, [tuya.COMMAND_DEADLINE] * 2)
+        self.assertLess(tuya.COMMAND_DEADLINE, 9)
+
+    def test_command_caches_address(self):
+        self.write_config([vacuum()])
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        DISCOVERY["V1"] = ("192.168.1.9", 3.3)
+        code, _ = self.run_cli("vacuum", "start")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.saved()["devices"][0]["ip"], "192.168.1.9")
+
+    def test_not_found_has_clear_error(self):
+        self.write_config([vacuum()])
+        with mock.patch.object(FakeDevice, "__init__", side_effect=RuntimeError("x")):
+            _, data = self.run_cli("status")
+        self.assertEqual(data["devices"][0]["error"], tuya.NOT_FOUND_MESSAGE)
+        self.assertEqual(self.saved()["devices"][0]["ip"], "Auto")
+
+    def test_fixed_ip_failure_rediscovers_retries_and_persists(self):
+        dev = vacuum()
+        dev.update(ip="10.0.0.1", version=3.3)
+        self.write_config([dev, light("Luz", "L1")])
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        FAKE_STATE["L1"] = {"is_on": True, "mode": "white", "brightness": 1, "rgb": (0, 0, 0)}
+        BAD_ADDRESSES.add("10.0.0.1")
+        DISCOVERY["V1"] = ("10.0.0.7", 3.5)
+        _, data = self.run_cli("status")
+        self.assertTrue(data["devices"][0]["online"])
+        self.assertEqual(FIND_CALLS, ["V1"])  # once, and not for the healthy lamp
+        robot, lamp = self.saved()["devices"]
+        self.assertEqual((robot["ip"], robot["version"]), ("10.0.0.7", 3.5))
+        self.assertEqual(lamp["ip"], "1.2.3.4")
+
+    def test_fixed_ip_command_failure_rediscovers(self):
+        dev = vacuum()
+        dev.update(ip="10.0.0.1")
+        self.write_config([dev])
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        BAD_ADDRESSES.add("10.0.0.1")
+        DISCOVERY["V1"] = ("10.0.0.7", 3.3)
+        code, _ = self.run_cli("vacuum", "start")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.saved()["devices"][0]["ip"], "10.0.0.7")
+
+    def test_fixed_ip_failure_without_new_address_does_not_loop(self):
+        dev = vacuum()
+        dev.update(ip="10.0.0.1")
+        self.write_config([dev])
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        BAD_ADDRESSES.add("10.0.0.1")
+        DISCOVERY["V1"] = ("10.0.0.1", 3.3)  # same address: nothing to retry
+        _, data = self.run_cli("status")
+        self.assertFalse(data["devices"][0]["online"])
+        self.assertEqual(FIND_CALLS, ["V1"])
+        self.assertEqual(len(self.calls("init")), 1)
+        self.assertEqual(self.saved()["devices"][0]["ip"], "10.0.0.1")
+
+    def fixed_vacuum(self):
+        dev = vacuum()
+        dev.update(ip="10.0.0.1")
+        self.write_config([dev])
+        DISCOVERY["V1"] = ("10.0.0.7", 3.3)
+        BAD_ADDRESSES.add("10.0.0.1")
+
+    def test_heal_skipped_on_key_error(self):
+        self.fixed_vacuum()
+        FAKE_STATE["V1"] = {"Error": "Check device key or version", "Err": "914"}
+        BAD_ADDRESSES.clear()
+        _, data = self.run_cli("status")
+        self.assertEqual(FIND_CALLS, [])
+        self.assertEqual(data["devices"][0]["error"], "Check device key or version")
+
+    def test_heal_skipped_on_mapping_error_and_action_not_resent(self):
+        self.write_config([dict(vacuum({"power_go": None, "mode": None, "status": "5",
+                                        "battery": None, "suction": None, "pause": None,
+                                        "charge": None}), ip="10.0.0.1")])
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        DISCOVERY["V1"] = ("10.0.0.7", 3.3)
+        code, data = self.run_cli("vacuum", "start")
+        self.assertEqual(code, 1)
+        self.assertEqual(FIND_CALLS, [])
+        self.assertEqual(len(self.calls("init")), 1)
+
+    def test_action_failing_after_connect_is_not_retried(self):
+        self.fixed_vacuum()
+        BAD_ADDRESSES.clear()
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        error = {"Error": "Check device key or version", "Err": "914"}
+        with mock.patch.object(FakeDevice, "set_value", return_value=error):
+            code, data = self.run_cli("vacuum", "start")
+        self.assertEqual(code, 1)
+        self.assertEqual(data["error"], "Check device key or version")
+        self.assertEqual(FIND_CALLS, [])
+        self.assertEqual(len(self.calls("init")), 1)
+
+    def test_heal_without_new_address_keeps_original_error(self):
+        self.fixed_vacuum()
+        DISCOVERY.clear()
+        _, data = self.run_cli("status")
+        self.assertIn("Unable to Connect", data["devices"][0]["error"])
+
+    def test_missing_version_is_not_recorded(self):
+        self.write_config([vacuum()])
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        for version in (None, 0, "bad"):
+            with self.subTest(version=version):
+                DISCOVERY["V1"] = ("192.168.1.9", version)
+                self.run_cli("status")
+                self.assertEqual(self.saved()["devices"][0]["ip"], "Auto")
+
+    def test_config_and_persist_do_not_revert_each_other(self):
+        import threading
+        import time
+
+        self.write_config([vacuum()], sync_theme=False)
+        tuya._record_discovery("V1", "192.168.1.9", 3.4)
+        with tuya._ConfigLock():
+            threads = [
+                threading.Thread(target=tuya._persist_discoveries),
+                threading.Thread(
+                    target=lambda: self.run_cli("config", "sync_mode", "complementary")
+                ),
+            ]
+            for thread in threads:
+                thread.start()
+            time.sleep(0.3)
+            self.assertEqual(self.saved()["devices"][0]["ip"], "Auto")  # both wait
+        for thread in threads:
+            thread.join(10)
+        config = self.saved()
+        self.assertEqual(config["devices"][0]["ip"], "192.168.1.9")
+        self.assertEqual(config["sync_mode"], "complementary")
+
+    def test_persist_failure_does_not_break_status(self):
+        self.write_config([vacuum()])
+        FAKE_STATE["V1"] = {"dps": {"5": "standby"}}
+        DISCOVERY["V1"] = ("192.168.1.9", 3.3)
+        with mock.patch.object(tuya, "save_config", side_effect=tuya.TuyaError("disk")):
+            code, data = self.run_cli("status")
+        self.assertEqual(code, 0)
+        self.assertTrue(data["devices"][0]["online"])
+        self.assertEqual(self.saved()["devices"][0]["ip"], "Auto")
+
+    def test_import_resolves_auto_devices(self):
+        wizard = [{"name": "R", "id": "V9", "key": "k", "category": "sd"},
+                  {"name": "Gone", "id": "V8", "key": "k", "category": "sd"}]
+        path = self.dir / "devices.json"
+        path.write_text(json.dumps(wizard), encoding="utf-8")
+        DISCOVERY["V9"] = ("192.168.1.20", 3.4)
+        code, _ = self.run_cli("import", str(path))
+        self.assertEqual(code, 0)
+        found, missing = self.saved()["devices"]
+        self.assertEqual((found["ip"], found["version"]), ("192.168.1.20", 3.4))
+        self.assertEqual((missing["ip"], missing["version"]), ("Auto", 3.3))
+        self.assertEqual(stat.S_IMODE(os.stat(self.cfg).st_mode), 0o600)
 
 
 class VacuumTests(TuyaTestCase):

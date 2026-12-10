@@ -27,9 +27,12 @@ CONNECTION_TIMEOUT = 3
 CONNECTION_RETRY_LIMIT = 1
 STATUS_DEADLINE = 4.5  # seconds to wait for all devices in `status`
 COMMAND_DEADLINE = 8.0  # seconds to wait for all devices in other commands
+CONFIG_LOCK_TIMEOUT = 5.0  # seconds to wait to read-modify-write tuya.json
+DISCOVER_SCANTIME = 2.5  # seconds a LAN scan for one device may take
 SYNC_LOCK_TIMEOUT = 20.0  # seconds a theme sync waits for the previous one
 SHUTDOWN_DEADLINE = 8.0  # seconds the shutdown hook waits for the lights
 SETTLE_SECONDS = 0.5  # vacuums report the new state a moment after a command
+NOT_FOUND_MESSAGE = "Not found on the local network (is it on the same Wi-Fi?)"
 
 LIGHT_CATEGORIES = {"dj", "dd", "fwd", "dc", "xdd", "tgq"}
 VACUUM_CATEGORIES = {"sd"}
@@ -235,19 +238,165 @@ def _error_text(response):
     return None
 
 
+def _is_auto(device):
+    return str(device.get("ip") or "Auto").strip().lower() == "auto"
+
+
+def _valid_ip(ip):
+    return (
+        isinstance(ip, str)
+        and bool(ip.strip())
+        and ip.strip().lower() != "auto"
+        and ip.strip() != "0.0.0.0"
+    )
+
+
+def _valid_version(value):
+    try:
+        return float(value) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+# LAN address and protocol version found while talking to devices, saved to the
+# config once the worker threads are done (see _persist_discoveries).
+_DISCOVERED = {}
+_DISCOVERED_LOCK = threading.Lock()
+
+
+def _record_discovery(dev_id, ip, version):
+    """Remember ip/version for later; never guesses a missing version."""
+    if _valid_ip(ip) and _valid_version(version):
+        with _DISCOVERED_LOCK:
+            _DISCOVERED[dev_id] = (ip.strip(), float(version))
+
+
+def _note_success(device, handle, result):
+    """After a good answer from an "Auto" device, remember where it lives."""
+    if _is_auto(device) and isinstance(result, dict) and result.get("online", True):
+        _record_discovery(
+            device["id"], getattr(handle, "address", None), getattr(handle, "version", None)
+        )
+
+
+def _persist_discoveries():
+    """Cache the discovered ip/version in the config; never raises."""
+    with _DISCOVERED_LOCK:
+        found = dict(_DISCOVERED)
+        _DISCOVERED.clear()
+    if not found:
+        return
+    try:
+        path = config_path()
+        with _ConfigLock():
+            config = load_config(path)
+            changed = False
+            for device in config["devices"]:
+                new = found.get(device["id"])
+                if new and (device["ip"], device["version"]) != new:
+                    device["ip"], device["version"] = new
+                    changed = True
+            if changed:
+                save_config(config, path)
+    except Exception:
+        pass  # a cache that cannot be written must not fail the command
+
+
+def _scan(tt, dev_id):
+    """Find one device on the LAN with a bounded scan (tinytuya's own default is 18 s)."""
+    scanner = getattr(tt, "scanner", None)
+    if scanner is not None and hasattr(scanner, "devices"):
+        found = scanner.devices(
+            verbose=False,
+            poll=False,
+            forcescan=False,
+            byID=True,
+            wantids=(dev_id,),
+            scantime=DISCOVER_SCANTIME,
+        )
+        info = found.get(dev_id) if isinstance(found, dict) else None
+        return info if isinstance(info, dict) else {}
+    return tt.find_device(dev_id)
+
+
+def _discover(device):
+    """Look the device up on the LAN; (ip, version) or None."""
+    try:
+        info = _scan(_tinytuya(), device["id"])
+    except Exception:
+        return None
+    ip = info.get("ip") if isinstance(info, dict) else None
+    if not _valid_ip(ip) or not _valid_version(info.get("version")):
+        return None
+    return ip.strip(), float(info["version"])
+
+
+# Failures where the device was never reached, so retrying elsewhere is safe.
+CONNECT_FAILURES = (
+    "unable to connect",
+    "unreachable",
+    "connection refused",
+    "no route to host",
+    "not found on the local network",
+)
+
+
+def _connect_failure(failure):
+    """True for "could not reach the device"; False for key, version or data errors."""
+    if isinstance(failure, TuyaError) or isinstance(failure, str):
+        text = str(failure).lower()
+        return any(marker in text for marker in CONNECT_FAILURES)
+    if isinstance(failure, (RuntimeError, ConnectionError, TimeoutError, OSError)):
+        return True
+    return False
+
+
+def _heal(device, run):
+    """Run run(device); when a fixed address fails, rediscover it once and retry."""
+    if _is_auto(device):
+        return run(device)
+    error = result = None
+    try:
+        result = run(device)
+        if not isinstance(result, dict) or result.get("online", True):
+            return result
+        failure = result.get("error", "")
+    except Exception as exc:
+        error = failure = exc
+    if not _connect_failure(failure):
+        if error is not None:
+            raise error
+        return result
+    found = _discover(device)
+    if found is None or found == (device["ip"], _as_version(device.get("version"), 0)):
+        if error is not None:
+            raise error
+        return result
+    healed = dict(device, ip=found[0], version=found[1])
+    retry = run(healed)
+    if not isinstance(retry, dict) or retry.get("online", True):
+        _record_discovery(device["id"], found[0], found[1])
+    return retry
+
+
 def _open(device, persist=False):
     """Create a device handle; persist keeps one socket for the whole command."""
     tt = _tinytuya()
     cls = tt.BulbDevice if device["type"] == "light" else tt.Device
-    handle = cls(
-        device["id"],
-        address=device.get("ip") or "Auto",
-        local_key=device.get("key", ""),
-        version=device.get("version", 3.3),
-        connection_timeout=CONNECTION_TIMEOUT,
-        connection_retry_limit=CONNECTION_RETRY_LIMIT,
-        persist=persist,
-    )
+    try:
+        handle = cls(
+            device["id"],
+            address=device.get("ip") or "Auto",
+            local_key=device.get("key", ""),
+            version=device.get("version", 3.3),
+            connection_timeout=CONNECTION_TIMEOUT,
+            connection_retry_limit=CONNECTION_RETRY_LIMIT,
+            persist=persist,
+        )
+    except RuntimeError as exc:
+        if _is_auto(device):
+            raise TuyaError(NOT_FOUND_MESSAGE) from exc
+        raise
     return handle
 
 
@@ -348,8 +497,12 @@ def device_status(device, handle=None):
         if own:
             handle = _open(device)
         if device["type"] == "light":
-            return _light_status(device, handle)
-        return _vacuum_status(device, handle)
+            result = _light_status(device, handle)
+        else:
+            result = _vacuum_status(device, handle)
+        if own:
+            _note_success(device, handle, result)
+        return result
     except TuyaError:
         raise
     except Exception as exc:
@@ -454,7 +607,9 @@ def _in_threads(items, worker, deadline):
         thread.join(max(0.0, end - time.monotonic()))
     for index, item in enumerate(items):
         if results[index] is None:
-            results[index] = _offline(item, "timed out")
+            results[index] = _offline(
+                item, NOT_FOUND_MESSAGE if _is_auto(item) else "timed out"
+            )
     return results
 
 
@@ -467,7 +622,13 @@ def cmd_status(args):
     installed = tinytuya_installed()
     devices = config["devices"]
     if installed:
-        statuses = _in_threads(devices, device_status, STATUS_DEADLINE)
+        # Healthy devices answer in well under a second; only an uncached
+        # ("Auto") or stale address needs a LAN scan and a retry, so wait
+        # the long deadline (still under the 10 s the shell polls at).
+        statuses = _in_threads(
+            devices, lambda d: _heal(d, device_status), COMMAND_DEADLINE
+        )
+        _persist_discoveries()
     else:
         statuses = [_offline(d, "tinytuya is not installed") for d in devices]
     return {
@@ -513,17 +674,21 @@ def cmd_light(args):
     if args.action == "brightness":
         parse_percent(value, "brightness")
 
-    def worker(device):
+    def attempt(device):
         handle = _open(device, persist=True)
         try:
             run_light_action(
                 device, handle, args.action, value, args.temp, args.brightness
             )
-            return _light_status(device, handle)
+            result = _light_status(device, handle)
+            _note_success(device, handle, result)
+            return result
         finally:
             _close(handle)
 
-    return _command_result(_in_threads(devices, worker, COMMAND_DEADLINE))
+    results = _in_threads(devices, lambda d: _heal(d, attempt), COMMAND_DEADLINE)
+    _persist_discoveries()
+    return _command_result(results)
 
 
 def cmd_vacuum(args):
@@ -531,17 +696,21 @@ def cmd_vacuum(args):
     config = load_config()
     devices = _select(config, "vacuum", args.device)
 
-    def worker(device):
+    def attempt(device):
         handle = _open(device, persist=True)
         try:
             run_vacuum_action(device, handle, args.action, args.value)
             if SETTLE_SECONDS:
                 time.sleep(SETTLE_SECONDS)
-            return _vacuum_status(device, handle)
+            result = _vacuum_status(device, handle)
+            _note_success(device, handle, result)
+            return result
         finally:
             _close(handle)
 
-    return _command_result(_in_threads(devices, worker, COMMAND_DEADLINE))
+    results = _in_threads(devices, lambda d: _heal(d, attempt), COMMAND_DEADLINE)
+    _persist_discoveries()
+    return _command_result(results)
 
 
 def sync_color_path():
@@ -583,6 +752,8 @@ def _write_text_atomic(path, text):
 class _SyncLock:
     """Exclusive lock so only one theme sync talks to the bulbs at a time."""
 
+    message = "Timed out waiting for another theme sync"
+
     def __init__(self, path, timeout):
         self.path = path
         self.timeout = timeout
@@ -600,7 +771,7 @@ class _SyncLock:
                 if time.monotonic() >= end:
                     os.close(self.fd)
                     self.fd = None
-                    raise TuyaError("Timed out waiting for another theme sync") from None
+                    raise TuyaError(self.message) from None
                 time.sleep(0.1)
 
     def __exit__(self, *exc):
@@ -611,6 +782,15 @@ class _SyncLock:
                 os.close(self.fd)
                 self.fd = None
         return False
+
+
+class _ConfigLock(_SyncLock):
+    """Serializes every load-modify-save of tuya.json."""
+
+    message = "Timed out waiting for another change to the Tuya config"
+
+    def __init__(self, timeout=CONFIG_LOCK_TIMEOUT):
+        super().__init__(config_path() + ".lock", timeout)
 
 
 def cmd_sync_theme(args):
@@ -643,12 +823,14 @@ def cmd_sync_theme(args):
                 if _error_text(state) or not state.get("is_on", state.get("switch")):
                     return {"name": device["name"], "synced": False}
                 _check(handle.set_colour(r, g, b))
+                _note_success(device, handle, {"online": True})
                 return {"name": device["name"], "synced": True}
             finally:
                 _close(handle)
 
         synced, skipped = [], []
         results = _in_threads(lights, worker, COMMAND_DEADLINE)
+        _persist_discoveries()
         for device, result in zip(lights, results):
             if result.get("synced"):
                 synced.append(device["name"])
@@ -664,25 +846,37 @@ def cmd_sync_theme(args):
 
 def cmd_config(args):
     path = config_path()
+    with _ConfigLock():
+        config = _update_config(args, path)
+    return _config_result(args, config, path)
+
+
+def _update_config(args, path):
     config = load_config(path)
     setting, value = args.setting, str(args.value)
-    apply_custom = False
     if setting in ("sync_theme", "off_on_shutdown"):
         if value not in ("on", "off"):
             raise TuyaError(f"{setting} expects on or off")
         config[setting] = value == "on"
-        apply_custom = setting == "sync_theme" and config[setting]
     elif setting == "sync_mode":
         if value not in SYNC_MODES:
             raise TuyaError(f"sync_mode expects one of: {', '.join(SYNC_MODES)}")
         config["sync_mode"] = value
-        apply_custom = value == "custom"
     elif setting == "custom_color":
         config["custom_color"] = to_hex(*parse_hex(value))
-        apply_custom = True
     else:
         raise TuyaError(f"Unknown setting '{setting}'")
     save_config(config, path)
+    return config
+
+
+def _config_result(args, config, path):
+    setting, value = args.setting, str(args.value)
+    apply_custom = (
+        (setting == "sync_theme" and config["sync_theme"])
+        or setting == "custom_color"
+        or (setting == "sync_mode" and value == "custom")
+    )
     result = {
         "ok": True,
         "sync_theme": config["sync_theme"],
@@ -779,6 +973,11 @@ def _vacuum_dps_from_mapping(mapping):
     return dps
 
 
+def _discover_worker(device):
+    found = _discover(device)
+    return {} if found is None else {"ip": found[0], "version": found[1]}
+
+
 def cmd_import(args):
     path = os.path.abspath(os.path.expanduser(args.path))
     try:
@@ -801,55 +1000,74 @@ def cmd_import(args):
         pass
 
     cfg_path = config_path()
-    config = load_config(cfg_path)
-    existing = {d["id"]: d for d in config["devices"]}
-    imported, skipped = [], []
 
-    for raw in raw_devices:
-        if not isinstance(raw, dict):
-            continue
-        name = str(raw.get("name") or raw.get("id") or "")
-        category = str(raw.get("category") or "")
-        if category in LIGHT_CATEGORIES:
-            kind = "light"
-        elif category in VACUUM_CATEGORIES:
-            kind = "vacuum"
-        else:
-            skipped.append({"name": name, "category": category})
-            continue
-        dev_id = str(raw.get("id") or "").strip()
-        key = str(raw.get("key") or "").strip()
-        if not dev_id or not key:
-            skipped.append({"name": name, "category": category})
-            continue
-        snap = snapshot.get(dev_id, {})
-        old = existing.get(dev_id)
-        ip = snap.get("ip") or raw.get("ip") or (old or {}).get("ip") or "Auto"
-        version = _as_version(
-            snap.get("ver") or raw.get("version") or (old or {}).get("version")
-        )
-        device = {
-            "name": old["name"] if old else name,
-            "type": kind,
-            "id": dev_id,
-            "key": key,
-            "ip": ip,
-            "version": version,
-        }
-        if kind == "vacuum":
-            if old and old.get("type") == "vacuum":
-                device["dps"] = old["dps"]
+    def merge(config):
+        """Return (config with the wizard devices merged in, imported, skipped)."""
+        existing = {d["id"]: d for d in config["devices"]}
+        imported, skipped = [], []
+        for raw in raw_devices:
+            if not isinstance(raw, dict):
+                continue
+            name = str(raw.get("name") or raw.get("id") or "")
+            category = str(raw.get("category") or "")
+            if category in LIGHT_CATEGORIES:
+                kind = "light"
+            elif category in VACUUM_CATEGORIES:
+                kind = "vacuum"
             else:
-                device["dps"] = _vacuum_dps_from_mapping(raw.get("mapping"))
-        existing[dev_id] = device
-        imported.append(device["name"])
+                skipped.append({"name": name, "category": category})
+                continue
+            dev_id = str(raw.get("id") or "").strip()
+            key = str(raw.get("key") or "").strip()
+            if not dev_id or not key:
+                skipped.append({"name": name, "category": category})
+                continue
+            snap = snapshot.get(dev_id, {})
+            old = existing.get(dev_id)
+            ip = snap.get("ip") or raw.get("ip") or (old or {}).get("ip") or "Auto"
+            version = _as_version(
+                snap.get("ver") or raw.get("version") or (old or {}).get("version")
+            )
+            device = {
+                "name": old["name"] if old else name,
+                "type": kind,
+                "id": dev_id,
+                "key": key,
+                "ip": ip,
+                "version": version,
+            }
+            if kind == "vacuum":
+                if old and old.get("type") == "vacuum":
+                    device["dps"] = old["dps"]
+                else:
+                    device["dps"] = _vacuum_dps_from_mapping(raw.get("mapping"))
+            existing[dev_id] = device
+            imported.append(device["name"])
+        order = {d["id"]: i for i, d in enumerate(config["devices"])}
+        config["devices"] = sorted(
+            existing.values(), key=lambda d: order.get(d["id"], len(order))
+        )
+        config["version"] = CONFIG_VERSION
+        return config, imported, skipped
 
-    order = {d["id"]: i for i, d in enumerate(config["devices"])}
-    config["devices"] = sorted(
-        existing.values(), key=lambda d: order.get(d["id"], len(order))
-    )
-    config["version"] = CONFIG_VERSION
-    save_config(config, cfg_path)
+    # Look up the LAN address and version of devices that would still be on
+    # "Auto" before taking the config lock (a scan takes seconds). Devices that
+    # cannot be found now stay on "Auto" and resolve on first contact.
+    discovered = {}
+    preview, _, _ = merge(load_config(cfg_path))
+    pending = [d for d in preview["devices"] if _is_auto(d)]
+    if pending and tinytuya_installed():
+        results = _in_threads(pending, _discover_worker, COMMAND_DEADLINE)
+        for device, result in zip(pending, results):
+            if isinstance(result, dict) and "ip" in result:
+                discovered[device["id"]] = (result["ip"], result["version"])
+
+    with _ConfigLock():
+        config, imported, skipped = merge(load_config(cfg_path))
+        for device in config["devices"]:
+            if _is_auto(device) and device["id"] in discovered:
+                device["ip"], device["version"] = discovered[device["id"]]
+        save_config(config, cfg_path)
     return {
         "ok": True,
         "imported": imported,

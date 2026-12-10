@@ -138,7 +138,11 @@ written with mode `0600` because it holds the local keys.
 
 - `name` is what the widget shows; rename it freely.
 - `ip` may be omitted or set to `"Auto"`: tinytuya then scans the network,
-  which is slower and less reliable than a fixed address.
+  which is slower and less reliable than a fixed address. You do not need to
+  fill it in: the LAN address and protocol version are discovered
+  automatically and cached in this file (on import, or the first time the
+  device answers), and they are refreshed if the address changes (for
+  example after a DHCP lease change).
 - `version` is the Tuya protocol version (3.1, 3.3, 3.4 or 3.5).
 - `dps` maps what the vacuum can do to the Tuya data point numbers of your
   model. The import fills it from the function codes the wizard found

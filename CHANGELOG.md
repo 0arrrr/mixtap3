@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Smart home: robot vacuums no longer show as offline**: devices imported with the QR login used `"Auto"` discovery, which for some vacuums took longer than the status deadline, so they always appeared as "timed out" and their controls were hidden. The LAN address and protocol version are now cached in `tuya.json` on import and on first contact, rediscovered once if a saved address stops answering, and the first status of an uncached device waits longer. A device that cannot be found reports "Not found on the local network".
 - **GTK theme refresh**: Mixtap3 now passes both palette variants to the GTK applier and updates the native GNOME accent for libadwaita. Theme changes requested during an active apply run are queued for another pass.
 - **A quoted sudoers rule disabled `sudo` for the whole machine**: the battery rule wrapped the command path in double quotes, but sudoers has no quoting, so `sudo` read the quote as part of the path and refused to run every command with `expected a fully-qualified path name`. The rule now points at a fixed path with no quoting, and the CLI checks it with `visudo` before it replaces the installed one.
 - **A rule broken by an older release repairs itself**: `mixtap3 install`, `mixtap3 update`, `install.sh` and `update.sh` now detect a sudoers syntax error, and when it is the battery rule this project owns they remove it through `pkexec` before asking for the password, so `sudo` works again without a manual root console.
