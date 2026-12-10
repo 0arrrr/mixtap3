@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The computer no longer suspends after 20 minutes of inactivity. hypridle still locks the screen after 10 minutes and turns it off after 15; `config/hypr/hypridle.conf` shows how to bring idle suspend back.
+
 ### Fixed
 
 - The wallpaper selector showed no wallpapers with the Convex bar at the bottom, because the drawer's height binding was broken by conditional anchors at startup. The Convex and Island bars now position with `y` instead of switching top/bottom anchors.
