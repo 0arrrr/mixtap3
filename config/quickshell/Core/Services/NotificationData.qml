@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Services.Notifications
 import qs.Core
 import qs.Core.Services
@@ -14,6 +15,8 @@ QtObject {
     property string body: ""
     property string appName: "System"
     property string appIcon: ""
+    property string desktopEntry: ""
+    property int senderPid: 0
     property string image: ""
     property int urgency: NotificationUrgency.Normal
     property double timestamp: new Date().getTime()
@@ -104,6 +107,136 @@ QtObject {
         }
     }
 
+    function refreshSender() {
+        if (!notification)
+            return ;
+
+        desktopEntry = notification.desktopEntry ? String(notification.desktopEntry) : "";
+        let pid = 0;
+        try {
+            const hints = notification.hints;
+            if (hints && hints["sender-pid"] !== undefined)
+                pid = parseInt(hints["sender-pid"]);
+
+        } catch (e) {
+            pid = 0;
+        }
+        senderPid = isNaN(pid) || pid < 0 ? 0 : pid;
+    }
+
+    function normalizeName(value) {
+        return String(value || "").toLowerCase().replace(/[.\-_\s]/g, "");
+    }
+
+    function lastSegment(value) {
+        const parts = String(value || "").toLowerCase().split(".");
+        return parts[parts.length - 1];
+    }
+
+    // Does `name` (desktop entry or app name) designate the window class `cls`?
+    function nameMatches(name, cls, allowIncludes) {
+        if (!name || !cls)
+            return false;
+
+        const a = String(name).toLowerCase();
+        const b = String(cls).toLowerCase();
+        if (a === b)
+            return true;
+
+        const la = lastSegment(a);
+        const lb = lastSegment(b);
+        if (la === b || a === lb || la === lb)
+            return true;
+
+        const na = normalizeName(a);
+        const nb = normalizeName(b);
+        if (na.length > 0 && (na === nb || normalizeName(la) === nb || na === normalizeName(lb)))
+            return true;
+
+        if (allowIncludes && na.length >= 4 && nb.length > 0 && nb.includes(na))
+            return true;
+
+        return false;
+    }
+
+    function focusAppWindow() {
+        if (!desktopEntry && senderPid <= 0 && (appName === "System" || appName === ""))
+            return false;
+
+        if (typeof Hyprland.refreshToplevels === "function")
+            Hyprland.refreshToplevels();
+
+        const tops = Hyprland.toplevels ? Hyprland.toplevels.values : [];
+        const summaryLower = String(summary || "").toLowerCase();
+        let bestScore = 0;
+        let bestAddr = "";
+        for (let i = 0; i < tops.length; i++) {
+            const top = tops[i];
+            if (!top)
+                continue;
+
+            const ipc = top.lastIpcObject || {
+            };
+            const appId = top.wayland && top.wayland.appId ? String(top.wayland.appId) : "";
+            const cls = ipc.class ? String(ipc.class) : "";
+            const title = String(top.title || ipc.title || "");
+            let score = 0;
+            if (senderPid > 0 && parseInt(ipc.pid) === senderPid)
+                score = 100;
+            else if (desktopEntry && (nameMatches(desktopEntry, cls, false) || nameMatches(desktopEntry, appId, false)))
+                score = 50;
+            else if (appName && (nameMatches(appName, cls, true) || nameMatches(appName, appId, true)))
+                score = 20;
+            if (score === 0)
+                continue;
+
+            if (summaryLower.length > 0 && title.toLowerCase().includes(summaryLower))
+                score += 1;
+
+            if (score > bestScore) {
+                let addr = String(top.address || ipc.address || "");
+                if (addr.length > 0 && !addr.startsWith("0x"))
+                    addr = "0x" + addr;
+
+                if (!/^0x[0-9a-fA-F]+$/.test(addr))
+                    continue;
+
+                bestScore = score;
+                bestAddr = addr;
+            }
+        }
+        if (!bestAddr)
+            return false;
+
+        Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:' + bestAddr + '"})' : 'focuswindow address:' + bestAddr);
+        return true;
+    }
+
+    // Click handler: run the internal action, or the app's default action
+    // and bring its window to the front. Returns true if anything happened.
+    function activate() {
+        if (openAction) {
+            openAction();
+            return true;
+        }
+        let acted = false;
+        if (notification) {
+            try {
+                const actions = notification.actions || [];
+                for (let i = 0; i < actions.length; i++) {
+                    if (actions[i] && actions[i].identifier === "default") {
+                        actions[i].invoke();
+                        acted = true;
+                        break;
+                    }
+                }
+            } catch (e) {
+            }
+        }
+        const focused = focusAppWindow();
+        return acted || focused;
+    }
+
     function close() {
         if (closed)
             return ;
@@ -137,6 +270,7 @@ QtObject {
             appName = notification.appName;
             image = notification.image;
             urgency = notification.urgency;
+            refreshSender();
         }
         startProgress();
     }

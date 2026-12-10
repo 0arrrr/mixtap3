@@ -257,6 +257,7 @@ Item {
                 nd.appName = notification.appName;
                 nd.image = notification.image;
                 nd.urgency = notification.urgency;
+                nd.refreshSender();
             }
             if ((!nd.isDnd || nd.urgency === 2) && !nd.closed) {
                 nd.popup = true;

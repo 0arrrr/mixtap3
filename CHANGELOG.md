@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Clicking a notification now focuses the window of the app that sent it (and runs the notification's default action), from both the popup and the notification center.
 - Opt-in **Gentle Shell** component: installs the [Gentle Shell desktop](https://github.com/Gentleman-Programming/gentle-shell-gpui) from its latest GitHub release (SHA-256 verified, x86_64 only) into `~/.local/share/gentle-shell-gpui` with a menu entry, plus the `gentle-shell` agent (`gentle-pi`) via npm into `~/.local`. On first launch the app's own setup finishes the configuration.
 
 ### Changed
